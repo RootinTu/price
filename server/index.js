@@ -1,0 +1,86 @@
+/**
+ * 生产模式服务
+ * 一条命令同时提供：JSON 文件读写 API + 打包后的静态页面。
+ *   npm run build && npm run serve   →  http://localhost:5273
+ */
+
+import http from 'node:http'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { handleApi } from './api.js'
+import { ensureData, DATA_DIR } from './store.js'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const DIST = path.join(__dirname, '..', 'dist')
+const PORT = Number(process.env.PORT) || 5273
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+}
+
+function serveStatic(req, res) {
+  const url = new URL(req.url || '/', 'http://localhost')
+  let rel = decodeURIComponent(url.pathname)
+  if (rel === '/') rel = '/index.html'
+
+  const full = path.join(DIST, rel)
+  // 防止 ../ 逃出 dist
+  if (!full.startsWith(DIST) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
+    // SPA 兜底：任何未命中的路径都回到 index.html
+    const fallback = path.join(DIST, 'index.html')
+    if (!fs.existsSync(fallback)) {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
+      res.end('尚未构建前端，请先执行 npm run build')
+      return
+    }
+    const html = fs.readFileSync(fallback)
+    res.writeHead(200, {
+      'Content-Type': MIME['.html'],
+      'Content-Length': html.length,
+      // 入口 HTML 必须不缓存：它一旦被缓存住，页面会一直引用旧的 bundle，
+      // 表现为「改了代码但没生效」。
+      'Cache-Control': 'no-cache',
+    })
+    res.end(html)
+    return
+  }
+
+  const ext = path.extname(full).toLowerCase()
+  const isHashed = /-[A-Za-z0-9_]{8,}\.(js|css)$/.test(full)
+  const data = fs.readFileSync(full)
+  res.writeHead(200, {
+    'Content-Type': MIME[ext] || 'application/octet-stream',
+    'Content-Length': data.length,
+    'Cache-Control': isHashed ? 'public, max-age=31536000, immutable' : 'no-cache',
+  })
+  res.end(data)
+}
+
+const server = http.createServer((req, res) => {
+  void (async () => {
+    const handled = await handleApi(req, res)
+    if (!handled) serveStatic(req, res)
+  })()
+})
+
+ensureData()
+
+server.listen(PORT, () => {
+  console.log('')
+  console.log('  ✦ 星耀之夜 · 年会抽奖系统')
+  console.log(`  抽奖大屏   http://localhost:${PORT}/#/stage`)
+  console.log(`  管理后台   http://localhost:${PORT}/#/admin`)
+  console.log(`  数据目录   ${DATA_DIR}`)
+  console.log('')
+})

@@ -1,0 +1,9 @@
+node_modules/
+dist/
+data/
+shots/
+.idea/
+.workbuddy/
+.env
+.env.*
+*.log

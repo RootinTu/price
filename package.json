@@ -1,0 +1,27 @@
+{
+  "name": "lucky-night",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "星耀之夜 · 年会抽奖系统（React 版）",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "start": "node server/index.js",
+    "serve": "npm run build && node server/index.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.26.2",
+    "zustand": "^4.5.5"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.11",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.2",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.9"
+  }
+}

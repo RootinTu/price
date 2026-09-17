@@ -1,0 +1,236 @@
+import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { useStore, prizeLimit } from '../store/useStore'
+import { useLive } from '../store/live'
+import { usePool, useEffectiveBatch, useUsedCounts, useCurrentPrize } from '../hooks/useLottery'
+import { deptGroups } from '../lib/draw'
+import { SFX_LABELS, playSfx } from '../lib/audio'
+import { toast } from '../components/Toast'
+import { ConfirmDialog } from '../components/ConfirmDialog'
+import { Field, Section } from './ui'
+import type { SfxKey } from '../store/types'
+
+const SFX_ORDER: SfxKey[] = ['chime', 'bell', 'fanfare', 'drumroll']
+
+export function ConsoleSection() {
+  const prizes = useStore((s) => s.prizes)
+  const batch = useStore((s) => s.batch)
+  const stepBatch = useStore((s) => s.stepBatch)
+  const draw = useStore((s) => s.draw)
+  const records = useStore((s) => s.records)
+  const selectedPrizeId = useStore((s) => s.selectedPrizeId)
+  const setSelectedPrize = useStore((s) => s.setSelectedPrize)
+
+  const pool = usePool()
+  const prize = useCurrentPrize()
+  const effective = useEffectiveBatch()
+  const usedCounts = useUsedCounts()
+  /** 抽奖池里有多少个部门 —— 本轮保底是否生效，取决于它和名额的大小关系 */
+  const deptCount = useMemo(() => deptGroups(pool).size, [pool])
+
+  const phase = useLive((s) => s.snapshot.phase)
+  const winners = useLive((s) => s.snapshot.winners)
+  const peers = useLive((s) => s.peers)
+  const startDraw = useLive((s) => s.startDraw)
+  const stopDraw = useLive((s) => s.stopDraw)
+  const resetLive = useLive((s) => s.resetLive)
+  const sendCmd = useLive((s) => s.sendCmd)
+
+  const [askReset, setAskReset] = useState(false)
+
+  const stageOnline = peers.some((p) => p.role === 'stage')
+  const rolling = phase === 'rolling'
+
+  const handleDraw = () => {
+    if (rolling) {
+      stopDraw()
+      return
+    }
+    if (effective <= 0) {
+      toast('当前奖项已抽完，或没有可参与人员')
+      return
+    }
+    startDraw()
+    if (!stageOnline) toast('大屏未连接，本轮结果会在打开大屏后同步显示')
+  }
+
+  // 该奖项本轮最多能抽几个
+  const capReason =
+    effective === 0
+      ? (usedCounts[prize.id] ?? 0) >= prizeLimit(prize)
+        ? '该奖项已抽满'
+        : '没有可参与抽奖的人员'
+      : effective < batch
+        ? `受抽出量 / 抽奖池限制，本轮实际抽 ${effective} 人`
+        : ''
+
+  return (
+    <>
+      <div className={`console-stage${rolling ? ' is-rolling' : ''}`}>
+        <div className="live-badge">
+          <i className="pulse" />
+          {rolling ? '抽奖进行中' : phase === 'done' ? '本轮已揭晓' : '待机中'}
+          <span style={{ color: 'var(--muted-dim)', letterSpacing: 0 }}>
+            · 大屏{stageOnline ? '已连接' : '未连接'}
+          </span>
+        </div>
+
+        <h2 style={{ fontSize: 22, marginBottom: 6 }}>
+          {prize.name}
+          <span style={{ fontSize: 13, color: 'var(--muted)', marginLeft: 10, letterSpacing: 0 }}>
+            {prize.gift} · 剩余 {Math.max(0, prizeLimit(prize) - (usedCounts[prize.id] ?? 0))} 名
+          </span>
+        </h2>
+
+        <div className="console-actions">
+          <span style={{ fontSize: 13, color: 'var(--muted)' }}>本轮抽取</span>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => stepBatch(-1)}
+            disabled={rolling || batch <= 1}
+          >
+            −
+          </button>
+          <strong style={{ fontSize: 18, minWidth: 26, textAlign: 'center' }}>{batch}</strong>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => stepBatch(1)}
+            disabled={rolling || batch >= draw.batchMax}
+          >
+            ＋
+          </button>
+          <span style={{ fontSize: 12, color: 'var(--muted-dim)' }}>上限 {draw.batchMax} 人</span>
+
+          <button
+            type="button"
+            className={rolling ? 'btn btn-danger' : 'btn btn-primary'}
+            style={{ marginLeft: 'auto' }}
+            onClick={handleDraw}
+            disabled={!rolling && effective === 0}
+          >
+            {rolling ? '■ 停止 · 揭晓' : '▶ 开始抽奖'}
+          </button>
+        </div>
+
+        {capReason && (
+          <p style={{ fontSize: 12, color: 'var(--muted-dim)', marginTop: 12 }}>{capReason}</p>
+        )}
+
+        {draw.deptCoverage && deptCount > 0 && effective > 0 && (
+          <p style={{ fontSize: 12, color: 'var(--muted-dim)', marginTop: capReason ? 6 : 12 }}>
+            {effective >= deptCount
+              ? `部门保底已生效：本轮 ${effective} 个名额 ≥ ${deptCount} 个部门，每个部门至少 1 人中奖`
+              : `本轮 ${effective} 个名额 < ${deptCount} 个部门，部门保底不生效（全随机）`}
+          </p>
+        )}
+
+        {phase === 'done' && winners.length > 0 && (
+          <div className="winner-preview">
+            {winners.map((w) => (
+              <span className="chip" key={w.id}>
+                {w.name}
+                {w.dept ? ` · ${w.dept}` : ''}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <Section title="奖项切换" sub="本轮抽哪个奖，大屏会同步高亮">
+        <div className="row">
+          {prizes.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              className={`btn ${p.id === selectedPrizeId ? 'btn-primary' : 'btn-outline'}`}
+              onClick={() => {
+                /*
+                  揭晓态下大屏的高亮与中央显示跟的是「上一轮抽的奖项」，
+                  只改 selectedPrizeId 大屏看不出变化（人数会变、奖项名不动）。
+                  所以揭晓后切奖项都先让会话回到待机。
+                */
+                if (phase === 'done') resetLive()
+                setSelectedPrize(p.id)
+              }}
+              disabled={rolling}
+            >
+              {p.name}
+              <span style={{ opacity: 0.65, fontSize: 12, fontWeight: 400 }}>
+                {usedCounts[p.id] ?? 0}/{prizeLimit(p)}
+              </span>
+            </button>
+          ))}
+        </div>
+        <p className="hint" style={{ fontSize: 12, color: 'var(--muted-dim)', marginTop: 12 }}>
+          抽奖池当前有 <b style={{ color: 'var(--gold)' }}>{pool.length}</b> 人可参与；已产生{' '}
+          {records.length} 条中奖记录。
+        </p>
+      </Section>
+
+      <Section title="远程控制大屏" sub="REMOTE" actions={<Link className="btn btn-ghost btn-sm" to="/stage" target="_blank" rel="noreferrer">打开大屏 ↗</Link>}>
+        <div className="row" style={{ marginBottom: 14 }}>
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={() => sendCmd({ kind: 'fullscreen' })}
+            disabled={!stageOnline}
+          >
+            ⛶ 大屏全屏
+          </button>
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={() => sendCmd({ kind: 'bgm', action: 'toggle' })}
+            disabled={!stageOnline}
+          >
+            ♫ 背景音乐 播放 / 暂停
+          </button>
+          <button type="button" className="btn btn-outline" onClick={() => setAskReset(true)}>
+            ↺ 大屏回到待机
+          </button>
+        </div>
+
+        <Field label="在大屏上试听音效" hint="音效会同时在本机播放，用于确认效果">
+          <div className="sfx-grid">
+            {SFX_ORDER.map((key) => (
+              <button
+                key={key}
+                type="button"
+                className="sfx-chip"
+                onClick={() => {
+                  playSfx(key, useStore.getState().audio.sfxVolume)
+                  sendCmd({ kind: 'sfx', sfx: key })
+                }}
+                disabled={!stageOnline}
+              >
+                ▶ {SFX_LABELS[key]}
+              </button>
+            ))}
+          </div>
+        </Field>
+
+        {!stageOnline && (
+          <p style={{ fontSize: 12.5, color: 'var(--muted-dim)' }}>
+            尚未检测到已打开的大屏页面。新开一个窗口访问 <span className="code-line">#/stage</span>{' '}
+            后，这里的远程按钮会自动可用。
+          </p>
+        )}
+      </Section>
+
+      <ConfirmDialog
+        open={askReset}
+        title="让大屏回到待机？"
+        message="这只影响大屏当前的显示状态（回到「好运，即将揭晓」），不会删除任何中奖记录或名单数据。"
+        confirmText="回到待机"
+        onConfirm={() => {
+          resetLive()
+          setAskReset(false)
+          toast('大屏已回到待机状态')
+        }}
+        onCancel={() => setAskReset(false)}
+      />
+    </>
+  )
+}

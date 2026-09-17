@@ -1,0 +1,1468 @@
+/* ==================================================================
+   抽奖大屏
+   ================================================================== */
+
+.stage-page {
+  /*
+    这里必须是确定高度，不能写成 min-height。
+    min-height 允许内容把整页撑高：席位一多（例如 30 个「虚位以待」折成三行），
+    页面就比视口长，底部的「开始抽奖」被推到屏幕外，投影时必须滚动才能点到。
+    固定成 100% 后，flex 链各级的 min-height:0 才会真正生效，
+    由中间的席位区收缩，它自带 overflow:auto，极限情况在内部滚动。
+  */
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  background-color: var(--bg);
+}
+
+/* 自定义背景图层（在设置里上传的图） */
+.stage-bg-image {
+  position: fixed;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.stage-bg-dim {
+  position: fixed;
+  inset: 0;
+  background: #05040c;
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* ==================================================================
+   有自定义背景图时的可读性保护
+   ------------------------------------------------------------------
+   界面本来是给纯深色幕布设计的：文字全用浅色，面板 --panel 是 #ffffff04
+   （1.6% 白，几乎等于没有底）。铺上一张高饱和的实景海报后，实测各区域
+   背景亮度从 0.05 到 0.59 横跨 12 倍，中部与底部的文字对比度掉到 1.2~3.2，
+   WCAG 正文标准是 4.5 —— 基本读不出来。
+
+   这里不动用户设的「压暗」值，而是：
+     1. 上下两端用渐变压深（托住顶栏、标题、控制条、页脚）
+     2. 每一块内容加自己的玻璃背板（照旧看得见照片，文字有稳定的底）
+   目的是保住照片的氛围，而不是把它压成一块黑布。
+   ================================================================== */
+
+.stage-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      180deg,
+      #06040bd9 0%,
+      #06040b7a 12%,
+      #06040b3d 26%,
+      #06040b2e 50%,
+      #06040b4d 74%,
+      #06040bb8 90%,
+      #06040bd9 100%
+    ),
+    radial-gradient(ellipse 78% 62% at 50% 52%, #06040b00 38%, #06040b66 100%);
+}
+
+/*
+  顶栏原来的两件「装饰」都去掉了：
+    1. border-bottom 发丝线
+    2. 这层 linear-gradient(180deg, #06040b8c, transparent) —— 它本意是给顶栏文字
+       托个底，但在画面上就是顶部压了一条横向暗影，把背景图顶部的 logo 压灰。
+  系统标识在有背景图时已隐藏（见 .stage-page.has-bg .brand），
+  顶栏已经没有需要托底的文字了，右上角那几个按钮靠自身的描边就够。
+*/
+
+/*
+  自定义背景图通常自带公司 logo 与主题字，再叠一层系统标识就成了两套标识挤在一起
+  （实测「✦ LUCKY NIGHT / 年会抽奖系统」正好压在背景的大号 SENKE MOTOR 上），
+  所以有背景图时把品牌区隐藏。
+
+  用 visibility 而不是 display：.stage-header 是 space-between 的两列布局，
+  把左侧整块从文档流里拿掉会把右侧那排按钮（全屏 / 音乐 / 管理后台）挤到左边。
+*/
+.stage-page.has-bg .brand {
+  visibility: hidden;
+}
+
+.stage-page.has-bg .stage-footer {
+  border-top-color: #ffffff12;
+  background: linear-gradient(0deg, #06040b8c, #06040b00);
+  color: #c2b6cd;
+}
+
+/* 奖项面板：玻璃背板 */
+.stage-page.has-bg .prize-panel {
+  background: linear-gradient(165deg, #0d0716f0, #0a0511d9);
+  backdrop-filter: blur(16px);
+  border-color: #ffffff22;
+  box-shadow: 0 18px 46px #00000059;
+}
+
+/* 舞台：中央一层暖黑玻璃，中奖名单落在稳定的底上 */
+.stage-page.has-bg .arena {
+  background:
+    radial-gradient(ellipse at 50% 46%, #4a1f3052, transparent 66%),
+    #08040ec2;
+  backdrop-filter: blur(12px);
+  border-color: #ffffff24;
+  box-shadow: 0 22px 60px #00000066;
+}
+
+/* 控制条：实测这里正对照片最亮的一块（浅金 #fdbd80），单独做成一块背板 */
+.stage-page.has-bg .draw-controls {
+  width: fit-content;
+  margin: clamp(8px, 1.4vh, 18px) auto;
+  padding: 13px clamp(18px, 3vw, 34px);
+  background: #08040ec7;
+  backdrop-filter: blur(14px);
+  border: 1px solid #ffffff1f;
+  border-radius: 18px;
+  box-shadow: 0 14px 36px #0000004d;
+}
+
+/* 标题区不属于任何面板，靠描边与阴影撑住 */
+.stage-page.has-bg .stage-title {
+  color: #ffeecb;
+  text-shadow: 0 2px 10px #000000a6, 0 0 34px #00000073;
+}
+
+.stage-page.has-bg .stage-subtitle,
+.stage-page.has-bg .event-kicker {
+  color: #f0dfe6;
+  text-shadow: 0 1px 9px #000000bf, 0 0 24px #0000008c;
+}
+
+/* 玻璃背板会把次级文字的对比度再压低一档，这里统一提亮 */
+.stage-page.has-bg .draw-hint,
+.stage-page.has-bg .arena-bottom,
+.stage-page.has-bg .pool-summary small,
+.stage-page.has-bg .batch .cap,
+.stage-page.has-bg .shortcut,
+.stage-page.has-bg .link-status,
+.stage-page.has-bg .panel-label span,
+.stage-page.has-bg .prize-caption small {
+  color: #b3a6c0;
+}
+
+/* 空席位在背景图 + 玻璃背板下也要读得清 */
+.stage-page.has-bg .person.seat .avatar {
+  border-color: #d8b97a8c;
+  background: #ffffff12;
+  color: #dcc7a1;
+}
+
+.stage-page.has-bg .person.seat .person-dept {
+  color: #c0b2cb;
+}
+
+.stage-page.has-bg .person.seat .person-id {
+  color: #9a8caa;
+}
+
+.stage-inner {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* 顶栏 / 底栏                                                        */
+/* ------------------------------------------------------------------ */
+
+.stage-header {
+  height: 82px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  /*
+    这里原来有一条 border-bottom 发丝线，去掉。
+    顶栏已经不再需要「把顶部和内容区分开」——系统标识在有背景图时是隐藏的，
+    留一条横线只会在照片上多一道割痕。
+  */
+  padding: 0 4vw;
+  gap: 20px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 17px;
+  letter-spacing: 2px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.brand-icon {
+  font-size: 34px;
+  color: var(--gold);
+  line-height: 1;
+}
+
+.brand small {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+  letter-spacing: 4px;
+  margin-top: 2px;
+}
+
+.stage-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.link-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--muted-dim);
+  padding-right: 4px;
+}
+
+.link-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #6c6383;
+}
+
+.link-dot.online {
+  background: #6fd39a;
+  box-shadow: 0 0 8px #6fd39a99;
+}
+
+.stage-footer {
+  flex: none;
+  border-top: 1px solid var(--line);
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 11px;
+  color: var(--muted-dim);
+  padding: 16px 4vw;
+  letter-spacing: 1px;
+}
+
+/* ------------------------------------------------------------------ */
+/* 主体                                                               */
+/* ------------------------------------------------------------------ */
+
+.stage-main {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  max-width: 1760px;
+  margin: 0 auto;
+  padding: clamp(18px, 2.4vh, 34px) 4vw 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.event-kicker {
+  flex: none;
+  font-size: 12px;
+  letter-spacing: 4px;
+  color: #c1a878;
+  text-align: center;
+}
+
+.event-kicker span {
+  display: inline-block;
+  margin-left: 12px;
+  border-left: 1px solid #79674c;
+  padding-left: 16px;
+}
+
+.stage-title {
+  flex: none;
+  text-align: center;
+  font-size: clamp(26px, 3.2vw, 48px);
+  margin: 12px 0 8px;
+  font-weight: 600;
+  letter-spacing: 7px;
+  color: var(--gold-soft);
+}
+
+.stage-subtitle {
+  flex: none;
+  text-align: center;
+  font-size: 13px;
+  letter-spacing: 4px;
+  color: var(--muted);
+  margin-bottom: clamp(16px, 2.2vh, 30px);
+}
+
+.draw-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  /* 左侧奖项池收窄，宽度让给中间的抽奖区 */
+  grid-template-columns: 214px 1fr;
+  gap: 22px;
+}
+
+/* ------------------------------------------------------------------ */
+/* 左侧奖项池                                                         */
+/* ------------------------------------------------------------------ */
+
+.prize-panel {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  padding: 20px 14px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.panel-label {
+  flex: none;
+  font-size: 14px;
+  color: #d4ccde;
+  padding: 0 8px 15px;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.panel-label span {
+  font-size: 10px;
+  letter-spacing: 2px;
+  color: var(--muted-dim);
+}
+
+.prize-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.prize-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  padding: 14px 12px;
+  margin: 3px 0;
+  border: 1px solid transparent;
+  border-radius: 9px;
+}
+
+.prize-option.selected {
+  border-color: var(--gold-line);
+  background: linear-gradient(110deg, #c29d5125, #c29d5106);
+}
+
+.prize-option .medal {
+  font-size: 20px;
+  color: var(--gold);
+  width: 26px;
+  flex: none;
+  text-align: center;
+}
+
+.prize-option .prize-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.prize-option strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.prize-option small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.prize-option .quota {
+  flex: none;
+  font-size: 12px;
+  color: #b4a7be;
+  font-variant-numeric: tabular-nums;
+}
+
+.prize-option:disabled {
+  opacity: 0.45;
+}
+
+.pool-summary {
+  flex: none;
+  border-top: 1px solid var(--line);
+  margin: 18px 8px 0;
+  padding-top: 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.pool-summary strong {
+  float: right;
+  color: var(--gold);
+  font-size: 18px;
+}
+
+.pool-summary small {
+  display: block;
+  font-size: 11px;
+  margin-top: 10px;
+  color: #756e88;
+}
+
+/* ------------------------------------------------------------------ */
+/* 舞台                                                               */
+/* ------------------------------------------------------------------ */
+
+.arena {
+  position: relative;
+  min-height: 0;
+  border: 1px solid #ffffff1c;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(ellipse at 50% 48%, #59406e45, transparent 65%), #ffffff02;
+}
+
+.arena-top {
+  position: absolute;
+  top: 20px;
+  left: 24px;
+  right: 24px;
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #aca0b7;
+  letter-spacing: 2px;
+  z-index: 3;
+}
+
+.arena-top span:last-child {
+  color: #796e88;
+}
+
+.orbital {
+  position: absolute;
+  border: 1px solid #d7bad80d;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.ring-one {
+  width: 75%;
+  height: 65%;
+  left: 13%;
+  top: 18%;
+  transform: rotate(-16deg);
+}
+
+.ring-two {
+  width: 100%;
+  height: 90%;
+  left: 0;
+  top: 5%;
+  transform: rotate(15deg);
+}
+
+.ring-three {
+  width: 130%;
+  height: 110%;
+  left: -15%;
+  top: -5%;
+  transform: rotate(-15deg);
+}
+
+.center-stage {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  /*
+    纵向留白原来很宽（上下合计最多 144px），把它让给中间的席位区，
+    头像才能放大而不至于折行溢出。上下仍需避开 .arena-top（top:20）
+    与 .arena-bottom（bottom:12）这两条绝对定位的角标。
+  */
+  padding: clamp(44px, 5.6vh, 64px) 18px clamp(24px, 3.4vh, 38px);
+  text-align: center;
+}
+
+.prize-caption {
+  flex: none;
+  color: var(--gold);
+  font-size: clamp(15px, 1.3vw, 19px);
+  letter-spacing: 3px;
+  margin-bottom: clamp(10px, 1.6vh, 18px);
+}
+
+.prize-caption small {
+  font-size: 12px;
+  color: #9c8fa8;
+  letter-spacing: 1px;
+  margin-left: 10px;
+}
+
+.name-wall {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  align-content: center;
+  gap: clamp(10px, 1.5vw, 22px);
+  flex-wrap: wrap;
+  /* 取满父容器宽度 —— 外层 .center-stage 已留 22px 内边距，
+     再叠一层 92% 限宽只会少放一张卡，把 9 个席位挤成「8 + 1」这种尴尬的折行 */
+  max-width: 100%;
+  margin: 0 auto;
+  min-height: 140px;
+  overflow: auto;
+  padding: 4px;
+  /* 席位多到超出一屏时允许滚动，但演出画面上不显示滚动条 */
+  scrollbar-width: none;
+}
+
+.name-wall::-webkit-scrollbar {
+  display: none;
+}
+
+.person {
+  width: calc(var(--avatar-size) + 26px);
+  text-align: center;
+  animation: appear 0.5s both;
+  flex: none;
+}
+
+/* 圆形头像：展示完整姓名，字号随字数自动收缩 ------------------------ */
+
+.avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--avatar-size);
+  height: var(--avatar-size);
+  margin: 0 auto;
+  border-radius: 50%;
+  border: 1px solid #d0b58350;
+  background: linear-gradient(140deg, #68546e60, #30273f);
+  box-shadow: inset 0 0 20px #e2c88b06, 0 12px 30px #0002;
+  color: #ead7b0;
+  line-height: 1.08;
+  padding: 4px;
+  overflow: hidden;
+  /* 中文姓名默认不折行，靠下面的字号档位保证放得下 */
+  white-space: nowrap;
+  word-break: keep-all;
+}
+
+/*
+  字号档位按「圆内可用宽度 ≈ 直径 × 0.82」反推：
+  字数 × 系数 必须 ≤ 0.82，否则姓名会折行（3 字曾因此断成两行）。
+  padding 4px + 中奖态 3px 描边，已从可用宽度里扣除。
+*/
+.avatar[data-len='2'] {
+  font-size: calc(var(--avatar-size) * 0.35);
+}
+.avatar[data-len='3'] {
+  font-size: calc(var(--avatar-size) * 0.25);
+}
+.avatar[data-len='4'] {
+  font-size: calc(var(--avatar-size) * 0.19);
+}
+.avatar[data-len='5'] {
+  font-size: calc(var(--avatar-size) * 0.15);
+}
+.avatar[data-len='6'] {
+  font-size: calc(var(--avatar-size) * 0.126);
+}
+/* 7 字以上（含英文名）改为两行排布，避免字号缩到不可读 */
+.avatar[data-len='long'] {
+  font-size: calc(var(--avatar-size) * 0.15);
+  white-space: normal;
+  word-break: break-all;
+  line-height: 1.12;
+}
+
+/* 圆下方两行：部门 / 工号 ------------------------------------------ */
+
+.person-dept {
+  display: block;
+  margin-top: 10px;
+  font-size: calc(var(--avatar-size) * 0.135);
+  color: #d7cbe2;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.person-id {
+  display: block;
+  margin-top: 2px;
+  font-size: calc(var(--avatar-size) * 0.115);
+  color: #998da7;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/*
+  未揭晓的席位：虚位以待
+  ------------------------------------------------------------------
+  类名是 `seat` 而不是 `empty`，这点不要改回去：
+  base.css 里有个通用的空状态样式 `.empty { padding: 34px 0 }`，
+  而 .person / .empty 是同一个元素上的两个类，只要叫 empty 就会同时命中，
+  每张卡凭空多出 68px 上下内边距 —— 三行席位白吃掉 204px 高度，
+  表现为「头像怎么放大都挤不开」。
+*/
+.person.seat .avatar {
+  border: 1px dashed #c9a86a66;
+  background: #ffffff0a;
+  color: #c4ad86;
+  box-shadow: none;
+  /* 只让圆圈做呼吸，下方两行文字保持满不透明度，
+     否则整卡降透明会把文字对比度一起拉低（实测会掉到 3.2 左右）。 */
+  animation: seat-breath 3.2s ease-in-out infinite both;
+}
+
+/* 占位人形：表示这个位子上会站一个人。用 currentColor 继承 .avatar 的颜色，
+   有背景图时的提亮规则会自动跟着生效 */
+.person.seat .seat-figure {
+  display: block;
+  width: calc(var(--avatar-size) * 0.52);
+  height: calc(var(--avatar-size) * 0.52);
+}
+
+.person.seat .person-dept {
+  color: #b3a5bf;
+  font-weight: 500;
+  letter-spacing: 1px;
+}
+
+.person.seat .person-id {
+  color: #857893;
+  letter-spacing: 2px;
+}
+
+@keyframes seat-breath {
+  0%,
+  100% {
+    opacity: 0.6;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* 滚动中：只把圆描成暖金色，表示「还没定格」。
+   不加模糊与光晕 —— 卡片内容每隔几十毫秒就换一次，任何滤镜都会被糊成一片。 */
+.name-wall.rolling .avatar {
+  border-color: #d9b479;
+}
+
+/* 姓名 / 部门 / 工号是滚动时唯一要读的信息，不要压得太暗 */
+.name-wall.rolling .person-dept,
+.name-wall.rolling .person-id {
+  opacity: 0.78;
+}
+
+/* 定格中奖：统一金色，不做间隔分色 -------------------------------- */
+
+.name-wall.winners .avatar {
+  background: linear-gradient(135deg, #fbeac6, #c9a35d);
+  border: 3px solid #fff0c4;
+  color: #332238;
+  font-weight: 700;
+  box-shadow: 0 0 34px #e9c07145, inset 0 -8px 18px #a87f3a2e;
+}
+
+.name-wall.winners .person-dept {
+  color: var(--gold);
+  font-weight: 600;
+}
+
+.name-wall.winners .person-id {
+  color: #b9a88f;
+}
+
+.name-wall.winners .person {
+  animation: winner-pop 0.62s cubic-bezier(0.2, 1.3, 0.4, 1) both;
+}
+
+@keyframes winner-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.72);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(0) scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.draw-hint {
+  flex: none;
+  font-size: 12px;
+  letter-spacing: 2px;
+  color: #897b97;
+  margin-top: clamp(10px, 1.6vh, 18px);
+}
+
+.arena-bottom {
+  position: absolute;
+  bottom: 12px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 9px;
+  letter-spacing: 4px;
+  color: #786785;
+  z-index: 3;
+}
+
+/* 人数多时自动降密 -------------------------------------------------- */
+
+/*
+  头像尺寸按「一行放几个」反推，不是随手定的：
+  席位区可用宽度约 1320px（1920 屏，左侧奖项池已收窄到 230px），
+  一行能放几个 = floor((1320 + gap) / (头像 + 26 + gap))，gap 在 xs/xxs 档是 16、其余 22。
+
+  目标是 30 人（三等奖满额）正好 3 行 × 每行 10 个：
+  头像 88 → 每张卡 114 + 16 = 130 → floor(1336 / 130) = 10 ✓
+*/
+.name-wall[data-density='l'] {
+  --avatar-size: clamp(96px, 7.4vw, 142px);
+}
+.name-wall[data-density='m'] {
+  --avatar-size: clamp(80px, 6.15vw, 118px);
+}
+.name-wall[data-density='s'] {
+  --avatar-size: clamp(72px, 4.9vw, 94px);
+}
+/* 13 人以上：一行 10 个是上限，头像取能占满这一行的最大值 */
+.name-wall[data-density='xs'] {
+  --avatar-size: clamp(66px, 4.58vw, 88px);
+}
+/* 超过 36 人才再收一档，避免四五行的席位把中间区撑爆 */
+.name-wall[data-density='xxs'] {
+  --avatar-size: clamp(52px, 3.6vw, 70px);
+}
+
+/* 席位多时收紧纵向节奏，否则行数会把底部的「开始抽奖」挤出屏幕 */
+.name-wall[data-density='xs'],
+.name-wall[data-density='xxs'] {
+  gap: clamp(8px, 1vw, 16px);
+}
+.name-wall[data-density='xs'] .person-dept,
+.name-wall[data-density='xxs'] .person-dept {
+  margin-top: 7px;
+}
+.name-wall[data-density='xs'] .person-id,
+.name-wall[data-density='xxs'] .person-id {
+  margin-top: 1px;
+}
+
+/* ------------------------------------------------------------------ */
+/* 控制条                                                             */
+/* ------------------------------------------------------------------ */
+
+.draw-controls {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(16px, 3vw, 34px);
+  padding: clamp(16px, 2.4vh, 28px) 0;
+  flex-wrap: wrap;
+}
+
+.batch {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.batch button {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  line-height: 1;
+}
+
+.batch button:hover:not(:disabled) {
+  background-color: #ffffff0b;
+}
+
+.batch strong {
+  color: #fff;
+  font-size: 16px;
+  font-weight: 400;
+  min-width: 22px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.batch .cap {
+  color: #756e88;
+  font-size: 11px;
+}
+
+.draw-button {
+  min-width: 240px;
+  background: linear-gradient(100deg, #f4ddb0, #d0aa69);
+  padding: 15px 30px;
+  color: #342337;
+  font-weight: 600;
+  letter-spacing: 4px;
+  font-size: 17px;
+  border-radius: 9px;
+  box-shadow: 0 6px 30px #dbb57118;
+}
+
+.draw-button.is-rolling {
+  background: linear-gradient(100deg, #f0b9c6, #c96a86);
+  color: #351420;
+}
+
+.shortcut {
+  font-size: 12px;
+  color: #8d829e;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+kbd {
+  font-family: inherit;
+  font-size: 10px;
+  border: 1px solid #ffffff20;
+  border-radius: 4px;
+  padding: 2px 5px;
+}
+
+/* 音效解锁遮罩 ------------------------------------------------------ */
+
+.audio-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  background: #080614d9;
+  backdrop-filter: blur(3px);
+  text-align: center;
+  padding: 24px;
+}
+
+.audio-gate h2 {
+  font-size: 22px;
+  letter-spacing: 3px;
+  color: var(--gold-soft);
+}
+
+.audio-gate p {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.audio-gate .btn {
+  padding: 13px 34px;
+  font-size: 15px;
+  letter-spacing: 3px;
+}
+
+/* ------------------------------------------------------------------ */
+/* 撒金粒子                                                           */
+/* ------------------------------------------------------------------ */
+
+.confetti-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
+}
+
+/* ------------------------------------------------------------------ */
+/* 全屏态与响应式                                                     */
+/* ------------------------------------------------------------------ */
+
+.stage-page:fullscreen .stage-header,
+.stage-page:fullscreen .stage-footer {
+  display: none;
+}
+
+.stage-page:fullscreen .stage-main {
+  padding-top: 3vh;
+  max-width: 96vw;
+}
+
+/* 投影全屏时按舞台实际宽度放大头像，密集名单仍尽量保持每行十席。 */
+@media (min-width: 1100px) {
+  .stage-page:fullscreen .arena { container-type: inline-size; }
+  .stage-page:fullscreen .center-stage { padding-top: clamp(38px, 4.5vh, 58px); padding-bottom: clamp(22px, 3vh, 34px); }
+  .stage-page:fullscreen .name-wall[data-density='l'] { --avatar-size: clamp(140px, 15cqw, 240px); }
+  .stage-page:fullscreen .name-wall[data-density='m'] { --avatar-size: clamp(96px, 10cqw, 170px); }
+  .stage-page:fullscreen .name-wall[data-density='s'] { --avatar-size: clamp(78px, 8cqw, 136px); }
+  .stage-page:fullscreen .name-wall[data-density='xs'] { --avatar-size: clamp(54px, calc(10cqw - 76px), 112px); }
+  .stage-page:fullscreen .name-wall[data-density='xxs'] { --avatar-size: clamp(48px, calc(7cqw - 38px), 80px); }
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (min-width: 1700px) {
+  .draw-layout {
+    grid-template-columns: 230px 1fr;
+  }
+}
+
+/* 特等奖滚动阶段：金色聚光、双层环轨与缓慢扫光。停止后节点立即卸载。 */
+.stage-page .arena.grand-rolling {
+  border-color: #f0cf88a6;
+  box-shadow: inset 0 0 46px #e4b65b17, 0 0 32px #e4b65b24;
+}
+
+.grand-draw-effects {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.grand-draw-effects::before {
+  content: '';
+  position: absolute;
+  inset: 8% 12%;
+  background: radial-gradient(ellipse at center, #efc8772e, #b57c2b0d 42%, transparent 72%);
+  animation: grand-glow 2.8s ease-in-out infinite;
+}
+
+.grand-halo {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1px solid #f0d18a75;
+  box-shadow: 0 0 26px #e3b86422, inset 0 0 24px #e3b86418;
+}
+
+.grand-halo::before,
+.grand-halo::after {
+  content: '✦';
+  position: absolute;
+  color: #ffe2a2;
+  text-shadow: 0 0 14px #f5c776;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.grand-halo::before { top: -10px; left: calc(50% - 9px); }
+.grand-halo::after { bottom: -10px; left: calc(50% - 9px); }
+.grand-halo-outer { width: clamp(260px, 36vw, 540px); animation: grand-orbit 10s linear infinite; }
+.grand-halo-inner { width: clamp(190px, 26vw, 390px); border-style: dashed; border-color: #f0d18a50; animation: grand-orbit-reverse 7s linear infinite; }
+.grand-halo-inner::before,
+.grand-halo-inner::after { font-size: 12px; left: calc(50% - 6px); }
+
+.grand-sweep {
+  position: absolute;
+  top: -20%;
+  bottom: -20%;
+  left: -45%;
+  width: 32%;
+  transform: skewX(-22deg);
+  background: linear-gradient(90deg, transparent, #ffdfa71a 50%, transparent);
+  animation: grand-sweep 3.8s ease-in-out infinite;
+}
+
+/* 开抽短片：八道流星汇入中央光门，随后淡出露出实时滚动名单。 */
+.grand-intro {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at center, #c8913c70 0, #4f2a43ba 28%, #0d0817f5 76%),
+    #0d0817;
+  animation: grand-intro-veil 3.1s both;
+}
+
+.grand-intro::before,
+.grand-intro::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 47%;
+  width: min(80vw, 900px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  border: 1px solid #f8d9996b;
+  box-shadow: 0 0 72px #e5b96a4d, inset 0 0 90px #e5b96a27;
+  animation: grand-shockwave 2.5s .35s both;
+}
+
+.grand-intro::after { animation-delay: .75s; }
+
+.grand-comet-field { position: absolute; inset: 0; }
+.grand-comet-field i {
+  position: absolute;
+  left: 50%;
+  top: 47%;
+  width: clamp(170px, 26vw, 400px);
+  height: 2px;
+  transform-origin: left center;
+  background: linear-gradient(90deg, #fff9dd, #ffdc91 15%, #dfa9588c 55%, transparent);
+  filter: drop-shadow(0 0 6px #ffd281);
+  animation: grand-comet 1.55s cubic-bezier(.12,.72,.22,1) both;
+}
+.grand-comet-field i:nth-child(1) { --angle: 0deg; --delay: .08s; }
+.grand-comet-field i:nth-child(2) { --angle: 45deg; --delay: .24s; }
+.grand-comet-field i:nth-child(3) { --angle: 90deg; --delay: .12s; }
+.grand-comet-field i:nth-child(4) { --angle: 135deg; --delay: .32s; }
+.grand-comet-field i:nth-child(5) { --angle: 180deg; --delay: .18s; }
+.grand-comet-field i:nth-child(6) { --angle: 225deg; --delay: .38s; }
+.grand-comet-field i:nth-child(7) { --angle: 270deg; --delay: .28s; }
+.grand-comet-field i:nth-child(8) { --angle: 315deg; --delay: .04s; }
+.grand-comet-field i { animation-delay: var(--delay); }
+
+.grand-gate {
+  position: relative;
+  z-index: 1;
+  width: clamp(170px, 20vw, 290px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 2px solid #ffe8b6;
+  background: radial-gradient(circle, #fff6d9 0 5%, #f7d89c 6% 12%, #d4984f78 28%, #f7d89c13 64%, transparent 65%);
+  box-shadow: 0 0 0 12px #f8d9951c, 0 0 0 30px #f8d9950d, 0 0 90px #f8d995a3, inset 0 0 42px #fff4d2a1;
+  animation: grand-gate-open 2.5s cubic-bezier(.18,.8,.2,1) both;
+}
+
+.grand-gate span {
+  color: #fff9df;
+  font-size: clamp(80px, 10vw, 150px);
+  line-height: 1;
+  text-shadow: 0 0 18px #fff2bd, 0 0 55px #f5bd57;
+  animation: grand-star-burst 2.4s both;
+}
+
+.grand-intro-label {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  margin-top: 34px;
+  color: #fff2d0;
+  letter-spacing: .35em;
+  text-shadow: 0 2px 18px #dba54f;
+  animation: grand-label-in 2.6s both;
+}
+.grand-intro-label strong { font-size: clamp(24px, 3vw, 42px); font-weight: 600; }
+.grand-intro-label small { font-size: clamp(11px, 1vw, 14px); letter-spacing: .45em; }
+
+@keyframes grand-intro-veil {
+  0% { opacity: 0; visibility: visible; }
+  10%, 78% { opacity: 1; visibility: visible; }
+  100% { opacity: 0; visibility: hidden; }
+}
+@keyframes grand-shockwave {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(.05); }
+  35% { opacity: .9; }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.45); }
+}
+@keyframes grand-comet {
+  0% { opacity: 0; transform: rotate(var(--angle)) translateX(70vw) scaleX(.25); }
+  20% { opacity: 1; }
+  75% { opacity: 1; }
+  100% { opacity: 0; transform: rotate(var(--angle)) translateX(0) scaleX(.03); }
+}
+@keyframes grand-gate-open {
+  0% { opacity: 0; transform: scale(.12) rotate(-90deg); filter: brightness(.7); }
+  40% { opacity: 1; transform: scale(1.08) rotate(0); filter: brightness(1.4); }
+  75% { transform: scale(1) rotate(15deg); filter: brightness(1); }
+  100% { opacity: 1; transform: scale(1.15) rotate(30deg); }
+}
+@keyframes grand-star-burst {
+  0%, 20% { opacity: 0; transform: scale(.15) rotate(-30deg); }
+  45% { opacity: 1; transform: scale(1.22) rotate(0); }
+  100% { opacity: 1; transform: scale(1) rotate(30deg); }
+}
+@keyframes grand-label-in {
+  0%, 30% { opacity: 0; transform: translateY(20px); }
+  55%, 100% { opacity: 1; transform: translateY(0); }
+}
+
+.stage-page .grand-rolling .prize-caption {
+  color: #fff0c8;
+  text-shadow: 0 0 22px #f1c9769c;
+}
+
+.stage-page .grand-rolling .name-wall.rolling .avatar {
+  border-color: #ffe3a1;
+  box-shadow: 0 0 0 5px #e7bb6b22, 0 0 38px #e7bb6b78, inset 0 0 22px #e7bb6b2e;
+  animation: grand-avatar 1.9s ease-in-out infinite;
+}
+
+@keyframes grand-glow {
+  0%, 100% { opacity: .55; transform: scale(.94); }
+  50% { opacity: 1; transform: scale(1.06); }
+}
+
+@keyframes grand-orbit {
+  from { transform: translate(-50%, -50%) rotate(0deg); }
+  to { transform: translate(-50%, -50%) rotate(360deg); }
+}
+
+@keyframes grand-orbit-reverse {
+  from { transform: translate(-50%, -50%) rotate(360deg); }
+  to { transform: translate(-50%, -50%) rotate(0deg); }
+}
+
+@keyframes grand-sweep {
+  0%, 22% { left: -45%; opacity: 0; }
+  35% { opacity: 1; }
+  72%, 100% { left: 125%; opacity: 0; }
+}
+
+@keyframes grand-avatar {
+  0%, 100% { box-shadow: 0 0 0 4px #e7bb6b1a, 0 0 28px #e7bb6b55, inset 0 0 18px #e7bb6b1f; }
+  50% { box-shadow: 0 0 0 10px #e7bb6b13, 0 0 52px #e7bb6b9c, inset 0 0 26px #e7bb6b3d; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .grand-draw-effects::before,
+  .grand-halo,
+  .grand-sweep,
+  .stage-page .grand-rolling .name-wall.rolling .avatar { animation: none; }
+  .grand-intro { display: none; }
+}
+
+@media (max-width: 1080px) {
+  .draw-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .prize-panel {
+    padding: 10px;
+  }
+
+  .panel-label,
+  .pool-summary {
+    display: none;
+  }
+
+  .prize-list {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+  }
+
+  .prize-option {
+    min-width: 150px;
+    padding: 9px;
+  }
+
+  .prize-option .medal,
+  .prize-option .quota {
+    display: none;
+  }
+
+  .stage-title {
+    letter-spacing: 3px;
+  }
+}
+
+@media (max-width: 720px) {
+  .stage-header {
+    height: auto;
+    padding: 12px 4vw;
+    flex-wrap: wrap;
+  }
+
+  .stage-footer span:nth-child(2) {
+    display: none;
+  }
+
+  .draw-controls {
+    gap: 14px;
+  }
+
+  .shortcut {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .person {
+    width: calc(var(--avatar-size) + 16px);
+  }
+
+  /* 窄屏下控制条改成整宽，避免药丸被压变形 */
+  .stage-page.has-bg .draw-controls {
+    width: 100%;
+    border-radius: 14px;
+  }
+}
+
+/* 舞台视觉层级：奖项导航安静一些，当前奖项与抽奖动作更醒目。 */
+.stage-page .stage-title {
+  line-height: 1.22;
+  text-wrap: balance;
+}
+
+.stage-page .prize-panel {
+  border-color: #e4c68a29;
+  background: linear-gradient(160deg, #241b31e8, #151120eb);
+}
+
+.stage-page .prize-option {
+  position: relative;
+  transition: background-color .2s, border-color .2s, transform .2s;
+}
+
+.stage-page .prize-option:hover:not(:disabled) {
+  background: #f3d9a510;
+  transform: translateX(3px);
+}
+
+.stage-page .prize-option.selected {
+  background: linear-gradient(100deg, #e7bb6f24, #e7bb6f09);
+  border-color: #e9ca8e75;
+  box-shadow: inset 3px 0 #edcb87;
+}
+
+.stage-page .prize-option.selected strong,
+.stage-page .prize-option.selected .quota {
+  color: #ffe7b8;
+}
+
+.stage-page .arena {
+  border-color: #e7c99038;
+  background:
+    radial-gradient(ellipse 66% 76% at 50% 52%, #5a3b6654, transparent 75%),
+    linear-gradient(155deg, #21182dcc, #151020d9);
+  box-shadow: inset 0 1px #ffffff12, 0 18px 52px #08050e42;
+}
+
+.stage-page.has-bg .arena {
+  background: radial-gradient(ellipse at 50% 46%, #4a1f3052, transparent 66%), #08040edb;
+}
+
+.stage-page .arena-top {
+  align-items: center;
+  color: #e9d5ba;
+  font-weight: 600;
+}
+
+.stage-page .arena-top span:last-child {
+  padding: 5px 10px;
+  border: 1px solid #d5b77a40;
+  border-radius: 999px;
+  color: #d9c7b2;
+  background: #130d1c91;
+  letter-spacing: 1px;
+}
+
+.stage-page .prize-caption {
+  font-weight: 600;
+  color: #ffe0a2;
+  text-shadow: 0 0 22px #e3ae5b33;
+}
+
+.stage-page .prize-caption small {
+  display: inline-block;
+  font-weight: 400;
+  color: #cbbccf;
+  text-shadow: none;
+}
+
+.stage-page .draw-hint {
+  color: #bcaec4;
+  letter-spacing: 1px;
+  line-height: 1.5;
+}
+
+.stage-page .draw-controls {
+  gap: clamp(14px, 2vw, 28px);
+}
+
+.stage-page .batch button {
+  width: 30px;
+  height: 30px;
+  border-color: #dbc28b48;
+  border-radius: 8px;
+  color: #f5dcab;
+  font-size: 18px;
+}
+
+.stage-page .batch button:hover:not(:disabled) {
+  background: #f3d9a51c;
+}
+
+.stage-page .draw-button {
+  min-height: 56px;
+  border: 1px solid #ffe7b9;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #ffebc4, #ddb977 78%);
+  box-shadow: inset 0 1px #fff8e8a8, 0 7px 24px #d5a75d2e;
+  transition: transform .2s, box-shadow .2s, filter .2s;
+}
+
+.stage-page .draw-button:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: inset 0 1px #fff8e8a8, 0 11px 30px #d5a75d52;
+}
+
+.stage-page .draw-button:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.stage-page .draw-button.is-rolling {
+  border-color: #ffd4df;
+  background: linear-gradient(135deg, #ffd6df, #d87894);
+  box-shadow: 0 9px 28px #d8789440;
+}
+
+.stage-page .draw-button:disabled {
+  opacity: .7;
+  box-shadow: none;
+}
+
+.stage-page .shortcut kbd {
+  color: #d9cbdc;
+  background: #ffffff0d;
+  border-color: #ffffff36;
+}
+
+.stage-page .person.seat .avatar {
+  animation-duration: 4.6s;
+}
+
+.stage-page .name-wall.winners .avatar {
+  box-shadow: 0 0 0 5px #e9c07121, 0 0 38px #e9c07163, inset 0 -8px 18px #a87f3a2e;
+}
+
+@media (max-width: 1080px) {
+  .stage-page .prize-option:hover:not(:disabled) { transform: none; }
+  .stage-page .draw-layout { gap: 12px; grid-template-columns: minmax(0, 1fr); }
+  .stage-page .draw-layout,
+  .stage-page .prize-panel,
+  .stage-page .arena,
+  .stage-page .center-stage,
+  .stage-page .name-wall { min-width: 0; }
+  .stage-page .prize-panel { padding: 6px; }
+  .stage-page .prize-list { flex: none; }
+  .stage-page .prize-option { margin: 0; }
+  .stage-page .prize-option.selected { box-shadow: inset 0 -3px #edcb87; }
+}
+
+@media (max-width: 720px) {
+  .stage-page { height: auto; min-height: 100dvh; overflow: visible; }
+  .stage-inner { min-height: 100dvh; }
+  .stage-page .draw-layout { flex: none; }
+  .stage-page .arena { min-height: 430px; }
+  .stage-page .name-wall { flex: 1; align-content: flex-start; }
+  .stage-page .stage-header { gap: 8px; }
+  .stage-page .stage-header-actions { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+  .stage-page .link-status { display: none; }
+  .stage-page .stage-main { padding-top: 8px; }
+  .stage-page .event-kicker { font-size: 10px; }
+  .stage-page .stage-title { font-size: clamp(23px, 6vw, 32px); margin: 7px 0 5px; }
+  .stage-page .stage-subtitle { font-size: 11px; letter-spacing: 1px; margin-bottom: 10px; }
+  .stage-page .center-stage { padding: 48px 10px 30px; }
+  .stage-page .arena-top { left: 14px; right: 14px; top: 13px; font-size: 10px; }
+  .stage-page .prize-caption { font-size: 15px; margin-bottom: 9px; }
+  .stage-page .prize-caption small { display: block; margin: 4px 0 0; font-size: 11px; }
+  .stage-page .draw-controls,
+  .stage-page.has-bg .draw-controls { width: 100%; margin: 8px 0; padding: 10px; gap: 9px; }
+  .stage-page .batch { justify-content: center; flex-wrap: wrap; }
+  .stage-page .draw-button { order: -1; width: 100%; min-height: 48px; padding: 10px 18px; font-size: 15px; }
+  .stage-page .shortcut { display: none; }
+  .stage-page .stage-footer { padding: 8px 4vw; font-size: 9px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-page .person,
+  .stage-page .person.seat .avatar { animation: none !important; }
+  .stage-page .draw-button,
+  .stage-page .prize-option { transition: none; }
+}
+
+/* 舞台的中心线与整个页面一致，左侧奖项不参与中央区域的居中计算。 */
+@media (min-width: 1081px) and (max-width: 1699px) {
+  .stage-page .draw-layout {
+    grid-template-columns: 190px minmax(0, 1fr) 190px;
+    gap: 16px;
+  }
+  .stage-page .prize-panel { grid-column: 1; }
+  .stage-page .arena { grid-column: 2; min-width: 0; }
+}
+
+@media (min-width: 1700px) {
+  .stage-page .draw-layout { grid-template-columns: minmax(0, 1fr); }
+  .stage-page .arena { grid-column: 1; grid-row: 1; min-width: 0; }
+  .stage-page .name-wall { max-width: calc(100% - 350px); }
+  .stage-page .prize-panel {
+    grid-column: 1;
+    grid-row: 1;
+    z-index: 5;
+    width: 230px;
+    transform: translateX(-55px);
+    box-shadow: 0 18px 46px #00000059;
+  }
+}
