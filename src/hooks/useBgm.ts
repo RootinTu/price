@@ -92,7 +92,6 @@ export function useBgm(): BgmApi {
       await player.loadUrl(url, { volume: bgmVolume, loop: bgmLoop, play: false })
       if (cancelled) return
       setReady(true)
-      if (bgmAutoplay) await tryPlay()
     })()
 
     return () => {
@@ -101,6 +100,17 @@ export function useBgm(): BgmApi {
     // 音量/循环/自动播放的变化在下面的独立 effect 中同步，避免重复加载文件
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, bgmAssetId, getPlayer, setBgmPlaying, tryPlay])
+
+  /*
+   * 自动播放开关必须真正控制待机音乐：
+   * - 开启：资源就绪后自动尝试播放；
+   * - 关闭：立即停下自动播放，但仍可通过大屏按钮或管理端手动开启。
+   */
+  useEffect(() => {
+    if (!ready || !active) return
+    if (bgmAutoplay) void tryPlay()
+    else pause()
+  }, [active, bgmAutoplay, ready, tryPlay, pause])
 
   /* 参数同步 */
   useEffect(() => {
@@ -111,7 +121,7 @@ export function useBgm(): BgmApi {
 
   /* 首次用户交互解锁音频（浏览器策略要求） */
   useEffect(() => {
-    if (!active) return
+    if (!active || !bgmAutoplay) return
     const onGesture = () => {
       void tryPlay()
     }
@@ -121,7 +131,7 @@ export function useBgm(): BgmApi {
       window.removeEventListener('pointerdown', onGesture)
       window.removeEventListener('keydown', onGesture)
     }
-  }, [active, tryPlay])
+  }, [active, bgmAutoplay, tryPlay])
 
   /* 响应管理端下发的远程指令 */
   useEffect(() => {

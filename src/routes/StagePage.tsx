@@ -38,6 +38,7 @@ export default function StagePage() {
   const draw = useStore((s) => s.draw)
   const audio = useStore((s) => s.audio)
   const batch = useStore((s) => s.batch)
+  const selectedPrizeId = useStore((s) => s.selectedPrizeId)
   const setSelectedPrize = useStore((s) => s.setSelectedPrize)
   const stepBatch = useStore((s) => s.stepBatch)
 
@@ -217,19 +218,37 @@ export default function StagePage() {
     startDraw()
   }, [phase, stopReady, canDraw, blockReason, startDraw, stopDraw])
 
+  const selectPrize = useCallback((id: string) => {
+    if (phase === 'rolling') return
+    // 揭晓态切奖时先回到待机，避免中央奖项仍停留在上一轮。
+    if (phase === 'done') resetLive()
+    setSelectedPrize(id)
+  }, [phase, resetLive, setSelectedPrize])
+
+  const stepPrize = useCallback((delta: -1 | 1) => {
+    if (phase === 'rolling' || prizes.length < 2) return
+    const current = Math.max(0, prizes.findIndex((item) => item.id === selectedPrizeId))
+    const next = (current + delta + prizes.length) % prizes.length
+    selectPrize(prizes[next].id)
+  }, [phase, prizes, selectedPrizeId, selectPrize])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
-      if (target && target.matches('input,textarea,select,button')) return
+      if (target && (target.matches('input,textarea,select,button') || target.isContentEditable)) return
       if (e.code === 'Space') {
         e.preventDefault()
         if (!e.repeat) handleDraw()
+      }
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault()
+        if (!e.repeat) stepPrize(e.key === 'ArrowUp' ? -1 : 1)
       }
       if (e.key.toLowerCase() === 'f' && !e.repeat) void toggleFullscreen()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [handleDraw, toggleFullscreen])
+  }, [handleDraw, stepPrize, toggleFullscreen])
 
   /* ---------------- 派生展示值 ---------------- */
   const displayPrize = useMemo(() => {
@@ -305,8 +324,14 @@ export default function StagePage() {
               {stageOnstage ? '管理端已连接' : '管理端未连接'}
             </span>
             {bgm.ready && (
-              <button type="button" className="btn btn-outline btn-sm" onClick={bgm.toggle}>
-                {bgm.playing ? '❙❙ 暂停音乐' : '▶ 播放音乐'}
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                aria-pressed={bgm.playing}
+                title="开启或关闭抽奖前的待机音乐"
+                onClick={bgm.toggle}
+              >
+                {bgm.playing ? '♫ 待机音乐：开' : '♫ 待机音乐：关'}
               </button>
             )}
             <button type="button" className="btn btn-outline btn-sm" onClick={toggleFullscreen}>
@@ -338,19 +363,7 @@ export default function StagePage() {
                     className={`prize-option${p.id === displayPrize.id ? ' selected' : ''}`}
                     aria-pressed={p.id === displayPrize.id}
                     disabled={phase === 'rolling'}
-                    onClick={() => {
-                      if (phase === 'rolling') return
-                      /*
-                        揭晓态下，高亮与中央显示走的是 `displayPrize`，而非待机时它取的是
-                        「上一轮抽的那个奖项」（snapshot.prizeId）。只改 selectedPrizeId 的话，
-                        现场会看到「本轮人数变了，但奖项名和高亮还停在上一轮」的错配。
-                        所以揭晓后点任何奖项都先把会话回到待机 —— 这也顺带让「重抽同一个
-                        奖项」有反应（否则点它看起来像点不动）。
-                        记录不会丢，只是回到虚位以待。
-                      */
-                      if (phase === 'done') resetLive()
-                      setSelectedPrize(p.id)
-                    }}
+                    onClick={() => selectPrize(p.id)}
                   >
                     <span className="medal">{MEDALS[i % MEDALS.length]}</span>
                     <span className="prize-meta">
@@ -488,7 +501,7 @@ export default function StagePage() {
             </button>
 
             <div className="shortcut">
-              <kbd>Space</kbd> 开始 / 停止 <span>·</span> <kbd>F</kbd> 全屏
+              <kbd>↑</kbd><kbd>↓</kbd> 切换奖项 <span>·</span> <kbd>Space</kbd> 开始 / 停止 <span>·</span> <kbd>F</kbd> 全屏
             </div>
           </div>
 

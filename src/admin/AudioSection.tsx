@@ -157,11 +157,11 @@ export function AudioSection() {
           <Switch
             checked={audio.bgmAutoplay}
             onChange={(v) => updateAudio({ bgmAutoplay: v })}
-            label="打开大屏时自动播放"
+            label="抽奖前自动播放待机音乐"
           />
         </div>
         <p style={{ fontSize: 12.5, color: 'var(--muted-dim)', marginTop: 12 }}>
-          浏览器策略要求首次播放必须有一次用户交互。若自动播放被拦截，大屏会显示「点击任意处开启声音」的提示层。
+          关闭后只通过大屏顶部按钮或管理端手动播放。浏览器若拦截自动播放，大屏会提示点击开启声音。
         </p>
       </Section>
 
