@@ -169,6 +169,26 @@ export default function StagePage() {
 
   /* ---------------- 快捷键 ---------------- */
   const canDraw = effectiveBatch > 0
+  const [stopReady, setStopReady] = useState(false)
+  const [autoStopLeft, setAutoStopLeft] = useState(0)
+
+  useEffect(() => {
+    if (phase !== 'rolling') {
+      setStopReady(false)
+      setAutoStopLeft(0)
+      return
+    }
+    const startedAt = Date.now()
+    const unlock = setTimeout(() => setStopReady(true), 900)
+    if (draw.autoStopSeconds <= 0) return () => clearTimeout(unlock)
+    const update = () => setAutoStopLeft(Math.max(0, Math.ceil(draw.autoStopSeconds - (Date.now() - startedAt) / 1000)))
+    update()
+    const countdown = setInterval(update, 200)
+    return () => {
+      clearTimeout(unlock)
+      clearInterval(countdown)
+    }
+  }, [phase, snapshot.roundId, draw.autoStopSeconds])
 
   /**
    * 抽不了的**具体原因**。
@@ -186,6 +206,7 @@ export default function StagePage() {
   const handleDraw = useCallback(() => {
     unlockAudio()
     if (phase === 'rolling') {
+      if (!stopReady) return
       stopDraw()
       return
     }
@@ -194,7 +215,7 @@ export default function StagePage() {
       return
     }
     startDraw()
-  }, [phase, canDraw, blockReason, startDraw, stopDraw])
+  }, [phase, stopReady, canDraw, blockReason, startDraw, stopDraw])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -228,7 +249,11 @@ export default function StagePage() {
 
   const drawHint =
     phase === 'rolling'
-      ? '按空格键或点击停止，揭晓幸运名单'
+      ? draw.autoStopSeconds > 0
+        ? `幸运流转中 · ${autoStopLeft || 1} 秒后自动揭晓`
+        : stopReady
+          ? '按空格键或点击停止，揭晓幸运名单'
+          : '幸运正在汇聚，请稍候…'
       : !canDraw
         ? `${blockReason} · 可在管理端调大名额或切换奖项`
         : phase === 'done'
@@ -387,7 +412,7 @@ export default function StagePage() {
                   </small>
                 </div>
 
-                <div className={wallClass} data-density={densityOf(seats)}>
+                <div className={wallClass} data-density={densityOf(seats)} data-count={seats}>
                   {phase === 'idle'
                     ? Array.from({ length: seats }, (_, i) => (
                         <EmptySeat key={`seat-${i}`} delay={i * 70} />
@@ -447,10 +472,14 @@ export default function StagePage() {
               type="button"
               className={`draw-button${phase === 'rolling' ? ' is-rolling' : ''}`}
               onClick={handleDraw}
-              disabled={phase !== 'rolling' && !canDraw}
+              disabled={(phase === 'rolling' && !stopReady) || (phase !== 'rolling' && !canDraw)}
             >
               {phase === 'rolling'
-                ? '停止 · 揭晓幸运'
+                ? stopReady
+                  ? draw.autoStopSeconds > 0
+                    ? `停止 · ${autoStopLeft || 1} 秒后自动揭晓`
+                    : '停止 · 揭晓幸运'
+                  : '幸运汇聚中…'
                 : !canDraw
                   ? blockReason
                   : phase === 'done'

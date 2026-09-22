@@ -162,6 +162,7 @@ export const useLive = create<LiveStore>((set, get) => {
   let heartbeat: ReturnType<typeof setInterval> | null = null
   let peerSweep: ReturnType<typeof setInterval> | null = null
   let fallbackTimer: ReturnType<typeof setTimeout> | null = null
+  let autoStopTimer: ReturnType<typeof setTimeout> | null = null
   /** stopRequest / cmd 的计数，这两类消息不需要按新旧过滤 */
   let seq = 0
   /** Lamport 逻辑时钟，跨窗口可比（见 LiveSnapshot.clock 的说明） */
@@ -174,6 +175,13 @@ export const useLive = create<LiveStore>((set, get) => {
     if (fallbackTimer) {
       clearTimeout(fallbackTimer)
       fallbackTimer = null
+    }
+  }
+
+  const clearAutoStop = () => {
+    if (autoStopTimer) {
+      clearTimeout(autoStopTimer)
+      autoStopTimer = null
     }
   }
 
@@ -228,6 +236,7 @@ export const useLive = create<LiveStore>((set, get) => {
   /** 真正执行开奖：抽人 → 落库 → 广播结果 */
   const finishDraw = () => {
     clearFallback()
+    clearAutoStop()
     const snap = get().snapshot
     if (snap.phase !== 'rolling') return
 
@@ -313,6 +322,7 @@ export const useLive = create<LiveStore>((set, get) => {
         clock = Math.max(clock, msg.snapshot.clock)
         set({ snapshot: msg.snapshot })
         if (msg.snapshot.phase !== 'rolling') clearFallback()
+        if (msg.snapshot.phase !== 'rolling') clearAutoStop()
         break
       }
 
@@ -358,6 +368,7 @@ export const useLive = create<LiveStore>((set, get) => {
         if (heartbeat) clearInterval(heartbeat)
         if (peerSweep) clearInterval(peerSweep)
         clearFallback()
+        clearAutoStop()
         heartbeat = null
         peerSweep = null
         liveUnsub?.()
@@ -383,6 +394,13 @@ export const useLive = create<LiveStore>((set, get) => {
 
       // 由发起方作为 owner 执行开奖，避免多端重复落库
       publish({ phase: 'rolling', ownerId: CLIENT_ID, prizeId: prize.id, batch: n, winners: [], roundIndex: 0 })
+      clearAutoStop()
+      if (data.draw.autoStopSeconds > 0) {
+        autoStopTimer = setTimeout(() => {
+          autoStopTimer = null
+          if (get().snapshot.phase === 'rolling' && get().snapshot.ownerId === CLIENT_ID) finishDraw()
+        }, Math.max(1, data.draw.autoStopSeconds) * 1000)
+      }
     },
 
     stopDraw: () => {
@@ -403,6 +421,7 @@ export const useLive = create<LiveStore>((set, get) => {
 
     resetLive: () => {
       clearFallback()
+      clearAutoStop()
       publish({ phase: 'idle', winners: [], ownerId: '', roundId: '', roundIndex: 0 }, 'reset')
     },
 

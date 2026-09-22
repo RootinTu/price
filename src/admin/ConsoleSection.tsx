@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useStore, prizeLimit } from '../store/useStore'
 import { useLive } from '../store/live'
@@ -37,12 +37,23 @@ export function ConsoleSection() {
   const sendCmd = useLive((s) => s.sendCmd)
 
   const [askReset, setAskReset] = useState(false)
+  const [stopReady, setStopReady] = useState(false)
 
   const stageOnline = peers.some((p) => p.role === 'stage')
   const rolling = phase === 'rolling'
 
+  useEffect(() => {
+    if (!rolling) {
+      setStopReady(false)
+      return
+    }
+    const timer = setTimeout(() => setStopReady(true), 900)
+    return () => clearTimeout(timer)
+  }, [rolling])
+
   const handleDraw = () => {
     if (rolling) {
+      if (!stopReady) return
       stopDraw()
       return
     }
@@ -108,9 +119,9 @@ export function ConsoleSection() {
             className={rolling ? 'btn btn-danger' : 'btn btn-primary'}
             style={{ marginLeft: 'auto' }}
             onClick={handleDraw}
-            disabled={!rolling && effective === 0}
+            disabled={(rolling && !stopReady) || (!rolling && effective === 0)}
           >
-            {rolling ? '■ 停止 · 揭晓' : '▶ 开始抽奖'}
+            {rolling ? (stopReady ? '■ 停止 · 揭晓' : '幸运汇聚中…') : '▶ 开始抽奖'}
           </button>
         </div>
 
