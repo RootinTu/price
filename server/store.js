@@ -19,7 +19,11 @@ import { randomUUID } from 'node:crypto'
 import { defaultPeople, defaultPrizes, defaultRecords, defaultSettings } from './defaults.js'
 
 const ROOT = process.cwd()
-export const DATA_DIR = path.join(ROOT, 'data')
+// 桌面版把数据放到 Windows 用户目录，避免安装目录无写入权限；
+// Web / 开发模式仍沿用项目根目录下的 data/。
+export const DATA_DIR = process.env.LUCKY_NIGHT_DATA_DIR
+  ? path.resolve(process.env.LUCKY_NIGHT_DATA_DIR)
+  : path.join(ROOT, 'data')
 export const ASSETS_DIR = path.join(DATA_DIR, 'assets')
 
 const SECTION_FILES = {

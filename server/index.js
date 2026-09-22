@@ -13,7 +13,7 @@ import { ensureData, DATA_DIR } from './store.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DIST = path.join(__dirname, '..', 'dist')
-const PORT = Number(process.env.PORT) || 5273
+const DEFAULT_PORT = Number(process.env.PORT) || 5273
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -67,20 +67,38 @@ function serveStatic(req, res) {
   res.end(data)
 }
 
-const server = http.createServer((req, res) => {
-  void (async () => {
-    const handled = await handleApi(req, res)
-    if (!handled) serveStatic(req, res)
-  })()
-})
+export function startServer({ port = DEFAULT_PORT, host } = {}) {
+  ensureData()
 
-ensureData()
+  const server = http.createServer((req, res) => {
+    void (async () => {
+      const handled = await handleApi(req, res)
+      if (!handled) serveStatic(req, res)
+    })()
+  })
 
-server.listen(PORT, () => {
-  console.log('')
-  console.log('  ✦ 星耀之夜 · 年会抽奖系统')
-  console.log(`  抽奖大屏   http://localhost:${PORT}/#/stage`)
-  console.log(`  管理后台   http://localhost:${PORT}/#/admin`)
-  console.log(`  数据目录   ${DATA_DIR}`)
-  console.log('')
-})
+  return new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(port, host, () => {
+      server.off('error', reject)
+      const address = server.address()
+      const actualPort = typeof address === 'object' && address ? address.port : port
+      resolve({ server, port: actualPort })
+    })
+  })
+}
+
+const entryFile = process.argv[1] ? path.resolve(process.argv[1]) : ''
+if (entryFile === fileURLToPath(import.meta.url)) {
+  startServer({ port: DEFAULT_PORT }).then(({ port }) => {
+    console.log('')
+    console.log('  ✦ 星耀之夜 · 年会抽奖系统')
+    console.log(`  抽奖大屏   http://localhost:${port}/#/stage`)
+    console.log(`  管理后台   http://localhost:${port}/#/admin`)
+    console.log(`  数据目录   ${DATA_DIR}`)
+    console.log('')
+  }).catch((error) => {
+    console.error('启动失败：', error)
+    process.exitCode = 1
+  })
+}
