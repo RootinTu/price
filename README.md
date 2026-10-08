@@ -28,13 +28,15 @@ npm start
 npm run desktop
 ```
 
-生成 Windows x64 安装包：
+生成已签名的 Windows x64 安装包：
 
 ```bash
 npm run desktop:pack
 ```
 
-安装包输出到 `release/`。桌面端默认打开抽奖大屏，`Ctrl+2` 打开管理后台，`F11` 切换全屏。应用数据保存在 Windows 用户数据目录，可通过应用菜单“窗口 → 打开数据目录”直接查看和备份。
+此命令要求已配置商业代码签名证书。若证书在 Windows 证书存储区或 USB 令牌上，先设置 `$env:WIN_CERT_SUBJECT` 为证书主题名称；若提供可导出的证书文件，设置 `$env:WIN_CSC_LINK` 为其本地路径、`$env:WIN_CSC_KEY_PASSWORD` 为密码。打包器在没有签名时会直接失败，并检查应用 EXE 与安装程序的 Authenticode 签名。仅供本机测试的未签名包可用 `npm run desktop:pack:unsigned` 生成，不能作为无警告发行包。
+
+安装包输出到 `release/`。桌面端默认打开抽奖大屏，`Ctrl+2` 打开管理后台，`F11` 切换全屏。应用数据保存在 Windows 用户数据目录，可通过应用菜单“窗口 → 打开数据目录”直接查看和备份。即使签名有效，新发布程序仍可能因 SmartScreen 信誉尚未建立而显示提示；证书类型不能保证首次下载就没有警告。
 
 ## Microsoft Store（MSIX）
 
