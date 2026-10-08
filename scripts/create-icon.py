@@ -6,6 +6,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 SIZE = 1024
 OUT = Path(__file__).resolve().parents[1] / "build" / "icon.ico"
+MSIX_ASSETS = Path(__file__).resolve().parents[1] / "build" / "msix-assets"
 
 
 def star_points(cx: float, cy: float, outer: float, inner: float, points: int = 4):
@@ -52,6 +53,20 @@ def main():
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     image.save(OUT, format="ICO", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    MSIX_ASSETS.mkdir(parents=True, exist_ok=True)
+    for name, size in {
+        "StoreLogo.png": (50, 50),
+        "Square150x150Logo.png": (150, 150),
+        "Square44x44Logo.png": (44, 44),
+        "Wide310x150Logo.png": (310, 150),
+    }.items():
+        if size[0] == size[1]:
+            asset = image.resize(size, Image.Resampling.LANCZOS)
+        else:
+            asset = Image.new("RGBA", size, (31, 10, 48, 255))
+            emblem = image.resize((144, 144), Image.Resampling.LANCZOS)
+            asset.alpha_composite(emblem, (83, 3))
+        asset.save(MSIX_ASSETS / name)
     print(OUT)
 
 
