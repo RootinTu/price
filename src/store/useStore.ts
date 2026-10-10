@@ -3,12 +3,17 @@ import type {
   AudioSettings,
   BackgroundSettings,
   DrawSettings,
+  EventFlow,
+  FlowDeck,
   LotteryData,
   Person,
   Prize,
+  FlowSlidePage,
+  FlowStep,
   StageCopy,
   WinRecord,
 } from './types'
+import { normalizePages, sourcePagesOf } from '../lib/flow'
 import { demoPeople } from '../lib/csv'
 import { uid } from '../lib/random'
 import { DEFAULT_COPY } from '../lib/theme'
@@ -25,6 +30,8 @@ export const DEFAULT_PRIZES: Prize[] = [
   { id: 'p3', name: '二等奖', gift: '无线降噪耳机', total: 10, maxDraw: 10 },
   { id: 'p4', name: '三等奖', gift: '新年心意礼盒', total: 30, maxDraw: 30 },
 ]
+
+const DEFAULT_FLOW: EventFlow = { steps: [], activeStepId: null, slideIndex: 0 }
 
 const DEFAULT_AUDIO: AudioSettings = {
   bgmEnabled: false,
@@ -50,7 +57,7 @@ const DEFAULT_BACKGROUND: BackgroundSettings = {
 }
 
 const DEFAULT_DRAW: DrawSettings = {
-  batchMax: 10,
+  batchMax: 30,
   rollInterval: 90,
   autoStopSeconds: 0,
   maxWinsPerPerson: 1,
@@ -71,7 +78,8 @@ export function initialData(): LotteryData {
     background: { ...DEFAULT_BACKGROUND },
     draw: { ...DEFAULT_DRAW },
     selectedPrizeId: 'p4',
-    batch: 5,
+    batch: 30,
+    flow: { ...DEFAULT_FLOW, steps: [] },
   }
 }
 
@@ -169,6 +177,85 @@ export function roundCount(records: readonly WinRecord[]): number {
   return new Set(records.map((r) => r.round)).size
 }
 
+/**
+ * 来源页清单：已存在的照抄，缺漏的按「整份 deck 顺序页」补上。
+ * 保证 slideAssetIds 里的每一页都能在选页面板里被勾到 / 取消。
+ */
+function normalizeStepPages(step: FlowStep, slideAssetIds: string[]): FlowSlidePage[] {
+  const pages = normalizePages(step.sourcePages)
+  const known = new Set(pages.map((page) => page.assetId))
+  const deck = typeof step.pptxAssetId === 'string' && step.pptxAssetId ? step.pptxAssetId : null
+  slideAssetIds.forEach((assetId, index) => {
+    if (known.has(assetId)) return
+    pages.splice(index, 0, { assetId, pptxAssetId: deck, pptxPage: deck ? index + 1 : null })
+  })
+  return pages
+}
+
+/** 素材库：老数据里环节自带的 deck 也补进来，后续环节才能直接复用同一份 PPT 的其它页 */
+function normalizeDecks(flow: EventFlow, steps: FlowStep[]): FlowDeck[] {
+  const decks: FlowDeck[] = []
+  const seen = new Set<string>()
+  for (const raw of Array.isArray(flow.decks) ? flow.decks : []) {
+    if (!raw || typeof raw.id !== 'string' || !raw.id) continue
+    const pages = normalizePages(raw.pages)
+    if (!pages.length) continue
+    const pptxAssetId = typeof raw.pptxAssetId === 'string' && raw.pptxAssetId ? raw.pptxAssetId : null
+    decks.push({
+      id: raw.id,
+      name: typeof raw.name === 'string' && raw.name.trim() ? raw.name : 'PPT 素材',
+      pptxAssetId,
+      pages,
+    })
+    if (pptxAssetId) seen.add(pptxAssetId)
+  }
+  for (const step of steps) {
+    if (step.kind !== 'slides') continue
+    const deck = typeof step.pptxAssetId === 'string' && step.pptxAssetId ? step.pptxAssetId : null
+    if (!deck || seen.has(deck)) continue
+    const pages = sourcePagesOf(step).filter((page) => page.pptxAssetId === deck && page.pptxPage)
+    if (!pages.length) continue
+    decks.push({ id: `deck-${deck}`, name: step.title || 'PPT 素材', pptxAssetId: deck, pages })
+    seen.add(deck)
+  }
+  return decks
+}
+
+function normalizeFlow(flow: EventFlow | undefined, prizes: readonly Prize[]): EventFlow {
+  if (!flow || !Array.isArray(flow.steps)) return { ...DEFAULT_FLOW, steps: [] }
+  const steps: FlowStep[] = flow.steps
+    .filter((step): step is FlowStep => !!step && typeof step.id === 'string')
+    .map((step) => {
+      const slideAssetIds = Array.isArray(step.slideAssetIds)
+        ? step.slideAssetIds.filter((id): id is string => typeof id === 'string')
+        : []
+      return {
+        id: step.id,
+        title: typeof step.title === 'string' ? step.title : '',
+        kind: step.kind === 'slides' || step.kind === 'lottery' ? step.kind : 'interlude',
+        slideAssetIds,
+        sourcePages: normalizeStepPages(step, slideAssetIds),
+        pptxAssetId: typeof step.pptxAssetId === 'string' ? step.pptxAssetId : null,
+        nativePlayback: typeof step.pptxAssetId === 'string' && step.nativePlayback !== false,
+        startSlideIndex: Math.max(0, Math.min(
+          Math.max(0, slideAssetIds.length - 1),
+          Math.floor(Number(step.startSlideIndex) || 0),
+        )),
+        prizeId: typeof step.prizeId === 'string' && prizes.some((p) => p.id === step.prizeId)
+          ? step.prizeId
+          : null,
+      }
+    })
+  const active = steps.find((step) => step.id === flow.activeStepId)
+  const maxSlide = active?.kind === 'slides' ? Math.max(0, active.slideAssetIds.length - 1) : 0
+  return {
+    steps,
+    activeStepId: active?.id ?? null,
+    slideIndex: Math.max(0, Math.min(maxSlide, Math.floor(Number(flow.slideIndex) || 0))),
+    decks: normalizeDecks(flow, steps),
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* Store                                                              */
 /* ------------------------------------------------------------------ */
@@ -191,6 +278,8 @@ type Actions = {
   /** 把「本轮抽取」对齐到当前奖项的可用名额（大屏加载完数据后调用一次） */
   syncBatchToPrize: () => void
   setBatch: (n: number) => void
+  setFlow: (flow: EventFlow) => void
+  activateFlowStep: (id: string | null, slideIndex?: number) => void
   /**
    * 在当前值上增减。走 store 里的最新值而不是渲染时的闭包，
    * 避免同一个任务里连续点「＋」时每次都用同一个旧值算（结果只加 1）。
@@ -258,7 +347,7 @@ export const useStore = create<LotteryStore>()((set, get) => ({
     // 抽出量超过奖品数量没有意义，保存时直接收敛，避免大屏算出矛盾的名额
     const normalized = prizes.map((p) => ({ ...p, maxDraw: Math.min(p.maxDraw, p.total) }))
     const nextSelected = normalized.some((p) => p.id === s.selectedPrizeId) ? s.selectedPrizeId : normalized[0].id
-    set({ prizes: normalized, selectedPrizeId: nextSelected })
+    set({ prizes: normalized, selectedPrizeId: nextSelected, flow: normalizeFlow(s.flow, normalized) })
     return { ok: true }
   },
 
@@ -273,7 +362,7 @@ export const useStore = create<LotteryStore>()((set, get) => ({
     if (s.prizes.length <= 1) return { ok: false, reason: '至少保留一个奖项' }
     if (usedCount(s, id)) return { ok: false, reason: '该奖项已产生中奖记录，无法删除' }
     const prizes = s.prizes.filter((p) => p.id !== id)
-    set({ prizes, selectedPrizeId: s.selectedPrizeId === id ? prizes[0].id : s.selectedPrizeId })
+    set({ prizes, selectedPrizeId: s.selectedPrizeId === id ? prizes[0].id : s.selectedPrizeId, flow: normalizeFlow(s.flow, prizes) })
     return { ok: true }
   },
 
@@ -297,7 +386,13 @@ export const useStore = create<LotteryStore>()((set, get) => ({
     }),
 
   // 换奖项时「本轮抽取」跟着走：切到三等奖就是 30、切到特等奖就是 1
-  setSelectedPrize: (id) => set((s) => ({ selectedPrizeId: id, batch: autoBatchFor(s, id) })),
+  setSelectedPrize: (id) => set((s) => ({
+    selectedPrizeId: id,
+    batch: autoBatchFor(s, id),
+    flow: s.flow.steps.some((step) => step.id === s.flow.activeStepId && step.kind === 'lottery')
+      ? { ...s.flow, steps: s.flow.steps.map((step) => step.id === s.flow.activeStepId ? { ...step, prizeId: id } : step) }
+      : s.flow,
+  })),
 
   syncBatchToPrize: () => {
     const s = get()
@@ -307,6 +402,19 @@ export const useStore = create<LotteryStore>()((set, get) => ({
 
   setBatch: (n) => set((s) => ({ batch: clampBatch(n, s.draw) })),
   stepBatch: (delta) => set((s) => ({ batch: clampBatch(s.batch + delta, s.draw) })),
+  setFlow: (flow) => set((s) => ({ flow: normalizeFlow(flow, s.prizes) })),
+  activateFlowStep: (id, slideIndex = 0) => set((s) => {
+    const flow = normalizeFlow({ ...s.flow, activeStepId: id, slideIndex }, s.prizes)
+    const step = flow.steps.find((item) => item.id === flow.activeStepId)
+    if (step?.kind === 'lottery' && step.prizeId) {
+      return {
+        flow,
+        selectedPrizeId: step.prizeId,
+        batch: autoBatchFor(s, step.prizeId),
+      }
+    }
+    return { flow }
+  }),
 
   resetAll: () => set(initialData()),
 
@@ -325,6 +433,7 @@ export const useStore = create<LotteryStore>()((set, get) => ({
       // 老版本的 settings.json 里没有 deptCoverage。undefined 是假值，会静默关掉
       // 部门保底，所以这里显式归一化：只有用户明确关掉（false）才不生效。
       const draw: DrawSettings = { ...mergedDraw, deptCoverage: mergedDraw.deptCoverage !== false }
+      const flow = normalizeFlow(patch.flow ?? s.flow, prizes)
 
       let selectedPrizeId = patch.selectedPrizeId ?? s.selectedPrizeId
       if (!prizes.some((p) => p.id === selectedPrizeId)) selectedPrizeId = prizes[0].id
@@ -338,6 +447,7 @@ export const useStore = create<LotteryStore>()((set, get) => ({
         background: patch.background ? { ...s.background, ...patch.background } : s.background,
         draw,
         selectedPrizeId,
+        flow,
         /*
           选中奖项变了（例如管理端切了奖项），「本轮抽取」要跟着走，
           否则大屏还停在旧奖项的人数上。
@@ -364,6 +474,7 @@ export const useStore = create<LotteryStore>()((set, get) => ({
       draw: s.draw,
       selectedPrizeId: s.selectedPrizeId,
       batch: s.batch,
+      flow: s.flow,
     }
   },
 }))

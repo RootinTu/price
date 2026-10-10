@@ -108,6 +108,13 @@ function installMenu() {
 async function boot() {
   process.env.LUCKY_NIGHT_DATA_DIR = path.join(app.getPath('userData'), 'data')
   const { startServer } = await import('../server/index.js')
+  const { setPresentationFocusHandler } = await import('../server/api.js')
+  setPresentationFocusHandler(() => {
+    if (!stageWindow || stageWindow.isDestroyed()) return
+    if (stageWindow.isMinimized()) stageWindow.restore()
+    stageWindow.show()
+    stageWindow.focus()
+  })
   const started = await startServer({ port: 0, host: '127.0.0.1' })
   server = started.server
   baseUrl = `http://127.0.0.1:${started.port}`

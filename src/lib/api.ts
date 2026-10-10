@@ -85,6 +85,33 @@ export async function uploadAssetFile(file: File): Promise<UploadedAsset | null>
   }
 }
 
+export async function uploadPresentation(file: File): Promise<{ slideAssetIds: string[]; pptxAssetId: string }> {
+  const res = await fetch(`/api/presentations?name=${encodeURIComponent(file.name)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.presentationml.presentation' },
+    body: file,
+  })
+  const result = await res.json() as { slideAssetIds?: string[]; pptxAssetId?: string; error?: string }
+  if (!res.ok || !Array.isArray(result.slideAssetIds) || !result.pptxAssetId) {
+    throw new Error(result.error || 'PPTX 导入失败')
+  }
+  return { slideAssetIds: result.slideAssetIds, pptxAssetId: result.pptxAssetId }
+}
+
+export type PresentationAction = 'start' | 'goto' | 'next' | 'previous' | 'stop' | 'status'
+export type PresentationStatus = { running: boolean; slide: number; count: number; clickIndex?: number; clickCount?: number }
+
+export async function controlPresentation(action: PresentationAction, assetId: string, page?: number, range?: { start: number; end: number }): Promise<PresentationStatus> {
+  const res = await fetch('/api/presentation-control', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, assetId, page, rangeStart: range?.start, rangeEnd: range?.end }),
+  })
+  const result = await res.json() as PresentationStatus & { error?: string }
+  if (!res.ok) throw new Error(result.error || 'PowerPoint 放映操作失败')
+  return result
+}
+
 export async function deleteAssetFile(id: string): Promise<void> {
   try {
     await fetch(`/api/assets/${encodeURIComponent(id)}`, { method: 'DELETE' })

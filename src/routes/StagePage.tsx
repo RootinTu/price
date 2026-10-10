@@ -5,7 +5,9 @@ import { useLive } from '../store/live'
 import { usePool, useCurrentPrize, useEffectiveBatch, useUsedCounts } from '../hooks/useLottery'
 import { useAssetUrl } from '../hooks/useAssetUrl'
 import { useBgm } from '../hooks/useBgm'
-import { useStorage } from '../lib/persist'
+import { reloadFromSource, useStorage } from '../lib/persist'
+import { activeFlowStep, adjacentFlowPosition, nativeDeckOf } from '../lib/flow'
+import { controlPresentation } from '../lib/api'
 import { backgroundStyle } from '../lib/theme'
 import { playSfx, unlockAudio } from '../lib/audio'
 import { sample } from '../lib/random'
@@ -38,9 +40,13 @@ export default function StagePage() {
   const draw = useStore((s) => s.draw)
   const audio = useStore((s) => s.audio)
   const batch = useStore((s) => s.batch)
+  const flow = useStore((s) => s.flow)
+  const activateFlowStep = useStore((s) => s.activateFlowStep)
   const selectedPrizeId = useStore((s) => s.selectedPrizeId)
   const setSelectedPrize = useStore((s) => s.setSelectedPrize)
   const stepBatch = useStore((s) => s.stepBatch)
+  const updateDraw = useStore((s) => s.updateDraw)
+  const syncBatchToPrize = useStore((s) => s.syncBatchToPrize)
 
   const pool = usePool()
   const usedCounts = useUsedCounts()
@@ -56,6 +62,9 @@ export default function StagePage() {
   const stopDraw = useLive((s) => s.stopDraw)
   const resetLive = useLive((s) => s.resetLive)
   const storageMode = useStorage((s) => s.mode)
+  const flowStep = activeFlowStep(flow)
+  const slideId = flowStep?.kind === 'slides' ? flowStep.slideAssetIds[flow.slideIndex] ?? null : null
+  const slideUrl = useAssetUrl(slideId)
 
   useEffect(() => init('stage'), [init])
 
@@ -64,9 +73,12 @@ export default function StagePage() {
     if (storageMode !== 'json' || typeof EventSource === 'undefined') return
     const source = new EventSource('/api/events')
     const onClear = () => resetLive()
+    const onFlow = () => { void reloadFromSource() }
     source.addEventListener('records-cleared', onClear)
+    source.addEventListener('flow-changed', onFlow)
     return () => {
       source.removeEventListener('records-cleared', onClear)
+      source.removeEventListener('flow-changed', onFlow)
       source.close()
     }
   }, [storageMode, resetLive])
@@ -90,7 +102,7 @@ export default function StagePage() {
   }, [phase, records, snapshot.roundId, resetLive])
 
   /* ---------------- 背景音乐 ---------------- */
-  const bgm = useBgm()
+  const bgm = useBgm(flowStep?.kind === 'slides')
   const bgUrl = useAssetUrl(background.imageAssetId)
 
   /* ---------------- 滚动名单 ---------------- */
@@ -232,10 +244,48 @@ export default function StagePage() {
     selectPrize(prizes[next].id)
   }, [phase, prizes, selectedPrizeId, selectPrize])
 
+  const advanceFlow = useCallback((delta: -1 | 1) => {
+    if (phase === 'rolling') return
+    const next = adjacentFlowPosition(flow, delta)
+    if (!next) return
+    if (phase === 'done' && next.id !== flow.activeStepId) resetLive()
+    activateFlowStep(next.id, next.slideIndex)
+  }, [phase, flow, resetLive, activateFlowStep])
+
+  const returnToLottery = useCallback(() => {
+    if (phase === 'rolling') return
+    const current = activeFlowStep(useStore.getState().flow)
+    activateFlowStep(null)
+    if (current?.kind === 'slides' && current.nativePlayback && storageMode === 'json') {
+      const deck = nativeDeckOf(current)
+      if (deck) void controlPresentation('stop', deck).catch(() => {})
+    }
+  }, [phase, activateFlowStep, storageMode])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
-      if (target && (target.matches('input,textarea,select,button') || target.isContentEditable)) return
+      if (target && (target.matches('input,textarea,select') || target.isContentEditable)) return
+      if (flowStep?.kind === 'slides' || flowStep?.kind === 'interlude') {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          if (!e.repeat) returnToLottery()
+          return
+        }
+        // 聚焦按钮时让 Space 按原生按钮语义触发一次，避免翻两页。
+        if (target?.matches('button') && e.code === 'Space') return
+        if (e.code === 'Space' || e.key === 'ArrowRight' || e.key === 'PageDown') {
+          e.preventDefault()
+          if (!e.repeat) advanceFlow(1)
+        }
+        if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+          e.preventDefault()
+          if (!e.repeat) advanceFlow(-1)
+        }
+        if (e.key.toLowerCase() === 'f' && !e.repeat) void toggleFullscreen()
+        return
+      }
+      if (target?.matches('button')) return
       if (e.code === 'Space') {
         e.preventDefault()
         if (!e.repeat) handleDraw()
@@ -244,11 +294,15 @@ export default function StagePage() {
         e.preventDefault()
         if (!e.repeat) stepPrize(e.key === 'ArrowUp' ? -1 : 1)
       }
+      if (flowStep?.kind === 'lottery' && (e.key === 'ArrowRight' || e.key === 'PageDown')) {
+        e.preventDefault()
+        if (!e.repeat) advanceFlow(1)
+      }
       if (e.key.toLowerCase() === 'f' && !e.repeat) void toggleFullscreen()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [handleDraw, stepPrize, toggleFullscreen])
+  }, [handleDraw, stepPrize, toggleFullscreen, flowStep?.kind, advanceFlow, returnToLottery])
 
   /* ---------------- 派生展示值 ---------------- */
   const displayPrize = useMemo(() => {
@@ -285,6 +339,32 @@ export default function StagePage() {
   const grandRolling = phase === 'rolling' && displayPrize.name.trim() === '特等奖'
 
   const stageOnstage = peers.some((p) => p.role === 'admin')
+
+  if (flowStep?.kind === 'slides' || flowStep?.kind === 'interlude') {
+    const slideCount = flowStep.slideAssetIds.length
+    return (
+      <div className={`presentation-stage${flowStep.kind === 'interlude' ? ' interlude' : ''}`} ref={pageRef}>
+        {flowStep.kind === 'slides' ? (
+          slideUrl ? <img className="presentation-image" src={slideUrl} alt={`${flowStep.title} · 第 ${flow.slideIndex + 1} 页`} />
+            : <div className="presentation-loading">幻灯片加载中…</div>
+        ) : (
+          <div className="presentation-interlude">
+            <span>✦ LUCKY NIGHT ✦</span>
+            <h1>{flowStep.title}</h1>
+          </div>
+        )}
+        <div className="presentation-controls">
+          <span>{flowStep.title}{flowStep.kind === 'slides' ? ` · ${flow.slideIndex + 1} / ${slideCount}` : ''}</span>
+          <div>
+            <button type="button" className="presentation-exit" onClick={returnToLottery}>返回抽奖 <span>Esc</span></button>
+            <button type="button" onClick={() => advanceFlow(-1)} aria-label="上一页或上一环节">←</button>
+            <button type="button" onClick={() => advanceFlow(1)} aria-label="下一页或下一环节">→</button>
+            <button type="button" onClick={toggleFullscreen} aria-label="切换全屏">⛶</button>
+          </div>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div
@@ -478,7 +558,22 @@ export default function StagePage() {
                 ＋
               </button>
               人
-              <span className="cap">上限 {draw.batchMax} 人</span>
+              {draw.batchMax < prizeLimit(prize) ? (
+                <button
+                  type="button"
+                  className="cap cap-action"
+                  disabled={phase === 'rolling'}
+                  onClick={() => {
+                    updateDraw({ batchMax: prizeLimit(prize) })
+                    syncBatchToPrize()
+                  }}
+                  title={`将每轮人数上限调至${prizeLimit(prize)}人`}
+                >
+                  上限 {draw.batchMax} 人 · 调至 {prizeLimit(prize)} 人
+                </button>
+              ) : (
+                <span className="cap">上限 {draw.batchMax} 人</span>
+              )}
             </div>
 
             <button

@@ -21,7 +21,7 @@ type BgmApi = {
  * - 自动播放被拦截时返回 blocked=true，由页面渲染一个「点击开启音效」遮罩
  * - 监听管理端下发的 bgm 指令，实现远程播放/暂停
  */
-export function useBgm(): BgmApi {
+export function useBgm(suspended = false): BgmApi {
   const bgmEnabled = useStore((s) => s.audio.bgmEnabled)
   const bgmAssetId = useStore((s) => s.audio.bgmAssetId)
   const bgmVolume = useStore((s) => s.audio.bgmVolume)
@@ -34,7 +34,7 @@ export function useBgm(): BgmApi {
   const [playing, setPlaying] = useState(false)
   const [ready, setReady] = useState(false)
 
-  const active = bgmEnabled && !!bgmAssetId
+  const active = bgmEnabled && !!bgmAssetId && !suspended
 
   const getPlayer = useCallback(() => {
     if (!playerRef.current) playerRef.current = new BgmPlayer()

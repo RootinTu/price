@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { handleApi } from './api.js'
-import { ensureData, DATA_DIR } from './store.js'
+import { ensureData, clearActiveFlowCue, DATA_DIR } from './store.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DIST = path.join(__dirname, '..', 'dist')
@@ -69,6 +69,7 @@ function serveStatic(req, res) {
 
 export function startServer({ port = DEFAULT_PORT, host } = {}) {
   ensureData()
+  clearActiveFlowCue()
 
   const server = http.createServer((req, res) => {
     void (async () => {

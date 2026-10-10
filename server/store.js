@@ -104,6 +104,16 @@ export function readAll() {
   }
 }
 
+/** 放映位置只属于当前演出会话，重新启动服务时从抽奖大屏开始。 */
+export function clearActiveFlowCue() {
+  const file = path.join(DATA_DIR, SECTION_FILES.settings)
+  const settings = readJson(file, defaultSettings())
+  const flow = settings.flow
+  if (!flow || !flow.activeStepId) return false
+  writeSections({ settings: { flow: { ...flow, activeStepId: null, slideIndex: 0 } } })
+  return true
+}
+
 /**
  * 增量写入：只落盘客户端真正传上来的那几个 section，
  * 避免每抽一次奖就把整份名单重写一遍。
@@ -150,6 +160,7 @@ const EXT_BY_TYPE = {
   'audio/mp4': '.m4a',
   'audio/aac': '.aac',
   'audio/flac': '.flac',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx',
 }
 
 /** 只允许字母数字、下划线、短横线、点，防止目录穿越 */
@@ -179,6 +190,13 @@ export function readAsset(id) {
   }
 }
 
+export function assetPath(id) {
+  const safe = safeAssetId(id)
+  if (!safe || !/^[0-9a-f-]{36}\.pptx$/i.test(safe)) return null
+  const full = path.join(ASSETS_DIR, safe)
+  return fs.existsSync(full) ? full : null
+}
+
 export function deleteAssetFile(id) {
   const safe = safeAssetId(id)
   if (!safe) return false
@@ -205,6 +223,7 @@ const MIME_BY_EXT = {
   '.m4a': 'audio/mp4',
   '.aac': 'audio/aac',
   '.flac': 'audio/flac',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 }
 
 export function mimeOf(id) {

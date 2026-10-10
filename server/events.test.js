@@ -37,6 +37,23 @@ test('clearing records emits an SSE reset event', { timeout: 10000 }, async () =
     const event = new TextDecoder().decode((await reader.read()).value)
     assert.match(event, /event: records-cleared/)
     assert.match(event, /data: \{"rev":\d+\}/)
+
+    const flowResponse = await fetch(`${base}/api/state`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settings: { flow: { steps: [], activeStepId: null, slideIndex: 0 } } }),
+    })
+    assert.equal(flowResponse.status, 200)
+    const flowEvent = new TextDecoder().decode((await reader.read()).value)
+    assert.match(flowEvent, /event: flow-changed/)
+
+    const control = (body) => fetch(`${base}/api/presentation-control`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    assert.equal((await control({ action: 'delete', assetId: 'missing.pptx' })).status, 400)
+    assert.equal((await control({ action: 'start', assetId: 'missing.pptx' })).status, 404)
     controller.abort()
   } finally {
     stream?.abort()

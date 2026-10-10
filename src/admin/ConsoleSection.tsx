@@ -16,6 +16,8 @@ export function ConsoleSection() {
   const prizes = useStore((s) => s.prizes)
   const batch = useStore((s) => s.batch)
   const stepBatch = useStore((s) => s.stepBatch)
+  const updateDraw = useStore((s) => s.updateDraw)
+  const syncBatchToPrize = useStore((s) => s.syncBatchToPrize)
   const draw = useStore((s) => s.draw)
   const records = useStore((s) => s.records)
   const selectedPrizeId = useStore((s) => s.selectedPrizeId)
@@ -113,6 +115,19 @@ export function ConsoleSection() {
             ＋
           </button>
           <span style={{ fontSize: 12, color: 'var(--muted-dim)' }}>上限 {draw.batchMax} 人</span>
+          {draw.batchMax < prizeLimit(prize) && (
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              disabled={rolling}
+              onClick={() => {
+                updateDraw({ batchMax: prizeLimit(prize) })
+                syncBatchToPrize()
+              }}
+            >
+              调至 {prizeLimit(prize)} 人
+            </button>
+          )}
 
           <button
             type="button"

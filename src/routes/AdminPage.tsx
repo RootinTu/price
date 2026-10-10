@@ -12,6 +12,7 @@ import { DrawSection } from '../admin/DrawSection'
 import { AppearanceSection } from '../admin/AppearanceSection'
 import { AudioSection } from '../admin/AudioSection'
 import { RecordsSection } from '../admin/RecordsSection'
+import { FlowSection } from '../admin/FlowSection'
 
 type NavItem = {
   key: string
@@ -23,6 +24,7 @@ type NavItem = {
 const NAV: NavItem[] = [
   { key: 'overview', icon: '◈', label: '概览', desc: '活动整体进度与快速入口' },
   { key: 'console', icon: '▶', label: '抽奖控制台', desc: '远程控制大屏抽奖、切换奖项与试听音效' },
+  { key: 'flow', icon: '▦', label: '流程编排', desc: '导入 PPT、安排环节并手动控制大屏' },
   { key: 'people', icon: '▤', label: '名单管理', desc: '导入、检索与维护参与抽奖的人员名单' },
   { key: 'prizes', icon: '♔', label: '奖项设置', desc: '奖项名称、奖品数量、最大抽出量与每轮人数上限' },
   { key: 'draw', icon: '⚙', label: '抽奖规则', desc: '滚动速度、自动停止、重复中奖与特效开关' },
@@ -72,6 +74,8 @@ export default function AdminPage() {
     switch (active.key) {
       case 'console':
         return <ConsoleSection />
+      case 'flow':
+        return <FlowSection />
       case 'people':
         return <PeopleSection />
       case 'prizes':

@@ -60,6 +60,7 @@ function snapshotRefs() {
     draw: s.draw,
     selectedPrizeId: s.selectedPrizeId,
     batch: s.batch,
+    flow: s.flow,
   }
 }
 
@@ -105,6 +106,10 @@ function buildPatch(cur: Refs): RemoteState | null {
   }
   if (cur.batch !== refs.batch) {
     settings.batch = cur.batch
+    settingsDirty = true
+  }
+  if (cur.flow !== refs.flow) {
+    settings.flow = cur.flow
     settingsDirty = true
   }
   if (settingsDirty) {

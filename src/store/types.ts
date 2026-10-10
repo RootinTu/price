@@ -20,6 +20,62 @@ export type Prize = {
   maxDraw: number
 }
 
+/**
+ * 环节里的一页幻灯片。
+ *
+ * 关键在 `pptxPage`：原生放映（PowerPoint 自己播）时，我们只能按「原始 deck 的第几页」
+ * 去 goto，所以必须记住这一页是从哪份 PPTX 的第几页来的。
+ * 图片导入没有原始 deck，两个字段都是 null。
+ */
+export type FlowSlidePage = {
+  assetId: string
+  /** 来源 PPTX 资源；图片导入时为 null */
+  pptxAssetId: string | null
+  /** 在来源 PPTX 中的页码，从 1 开始；图片导入时为 null */
+  pptxPage: number | null
+}
+
+/** 导入过的 PPTX 素材。多个环节可以各取其中几页，不用重复导入同一份文件。 */
+export type FlowDeck = {
+  id: string
+  name: string
+  pptxAssetId: string | null
+  pages: FlowSlidePage[]
+}
+
+export type FlowStep = {
+  id: string
+  title: string
+  kind: 'slides' | 'lottery' | 'interlude'
+  /**
+   * 本环节要上屏的页，按播放顺序。是 `sourcePages` 的子集。
+   * 翻页走到最后一页就进下一环节，不会越界播到别的轮次去。
+   */
+  slideAssetIds: string[]
+  /**
+   * 本环节已导入的全部页（含被取消勾选的）。
+   * 取消勾选只把它从 `slideAssetIds` 里摘掉，页本身仍留在这里，随时能勾回来，不用重新导入。
+   * 老数据没有这个字段，读取时由 `slideAssetIds` 推导（见 `normalizeFlow`）。
+   */
+  sourcePages?: FlowSlidePage[]
+  /** 原始 PPTX，用于 Windows PowerPoint 原生动画放映。 */
+  pptxAssetId?: string | null
+  nativePlayback?: boolean
+  /** 每次进入本环节时从第几张已选页开始，零基；与来源 PPTX 页码无关。 */
+  startSlideIndex?: number
+  /** 抽奖环节要切换到的奖项。 */
+  prizeId: string | null
+}
+
+export type EventFlow = {
+  steps: FlowStep[]
+  /** null 表示沿用原来的抽奖大屏。 */
+  activeStepId: string | null
+  slideIndex: number
+  /** PPTX 素材库：第二轮想用同一份 deck 的另外几页时，直接从这里挑，不必再导一次。 */
+  decks?: FlowDeck[]
+}
+
 export type WinRecord = {
   id: string
   person: Person
@@ -113,6 +169,8 @@ export type LotteryData = {
   selectedPrizeId: string
   /** 大屏上当前设定的一轮人数 */
   batch: number
+  /** 主持人手动推进的演出流程。 */
+  flow: EventFlow
 }
 
 export type Phase = 'idle' | 'rolling' | 'done'

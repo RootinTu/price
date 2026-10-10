@@ -840,6 +840,18 @@
   font-size: 11px;
 }
 
+.stage-page .batch .cap-action {
+  width: auto;
+  height: auto;
+  padding: 5px 8px;
+  border: 1px solid #dbc28b65;
+  border-radius: 6px;
+  color: #f5dcab;
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
 .draw-button {
   min-width: 240px;
   background: linear-gradient(100deg, #f4ddb0, #d0aa69);
@@ -961,6 +973,76 @@ kbd {
     grid-template-columns: 230px 1fr;
   }
 }
+
+/* PPT 与幕间环节始终占据同一个投影窗口，切换时不露出桌面。 */
+.presentation-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  background: #08080d;
+  color: #f9eedc;
+}
+
+.presentation-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.presentation-loading { color: #b6afc0; font-size: 18px; }
+
+.presentation-stage.interlude {
+  background:
+    radial-gradient(circle at 50% 40%, #74435358, transparent 38%),
+    radial-gradient(circle at 50% 55%, #3e244b, #0d0919 70%);
+}
+
+.presentation-interlude { text-align: center; padding: 6vw; }
+.presentation-interlude span { color: #d7b87e; letter-spacing: .55em; font-size: clamp(12px, 1vw, 17px); }
+.presentation-interlude h1 { margin-top: 30px; font-size: clamp(42px, 6vw, 108px); font-weight: 500; letter-spacing: .08em; }
+
+.presentation-controls {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  bottom: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 14px;
+  border: 1px solid #ffffff35;
+  border-radius: 12px;
+  background: #08080dcc;
+  color: #eee5d5;
+  font-size: 13px;
+  opacity: .88;
+  transition: opacity .2s;
+}
+.presentation-stage:hover .presentation-controls,
+.presentation-controls:focus-within { opacity: 1; }
+.presentation-controls > div { display: flex; gap: 8px; }
+.presentation-controls button {
+  width: 36px;
+  height: 32px;
+  border: 1px solid #ffffff45;
+  border-radius: 7px;
+  color: #f7dfaa;
+  font-size: 18px;
+}
+.presentation-controls button:hover { background: #f7dfaa20; }
+.presentation-controls .presentation-exit {
+  width: auto;
+  min-width: 112px;
+  padding: 0 10px;
+  color: #fff0d1;
+  font-size: 13px;
+}
+.presentation-exit span { margin-left: 6px; color: #b7a996; font-size: 11px; }
 
 /* 揭晓构图按人数变化：少量中奖者占据舞台，多人名单保持规则网格。 */
 @media (min-width: 721px) {

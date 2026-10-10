@@ -66,7 +66,7 @@ export function defaultSettings() {
     },
     draw: {
       // batchDefault 已废弃：大屏的「本轮抽取」现在取当前奖项的可用名额
-      batchMax: 10,
+      batchMax: 30,
       rollInterval: 90,
       autoStopSeconds: 0,
       maxWinsPerPerson: 1,
@@ -76,7 +76,8 @@ export function defaultSettings() {
       soundOnDraw: true,
     },
     selectedPrizeId: 'p4',
-    batch: 5,
+    batch: 30,
+    flow: { steps: [], activeStepId: null, slideIndex: 0 },
   }
 }
 

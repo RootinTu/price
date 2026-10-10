@@ -5,13 +5,14 @@
  */
 
 import { handleApi } from './api.js'
-import { ensureData } from './store.js'
+import { ensureData, clearActiveFlowCue } from './store.js'
 
 export function lotteryApiPlugin() {
   return {
     name: 'lucky-night-api',
     configureServer(server) {
       ensureData()
+      clearActiveFlowCue()
       // 直接 use 会排在 Vite 内部中间件之前，/api 不会被 SPA fallback 吃掉
       server.middlewares.use((req, res, next) => {
         if (!req.url || !req.url.startsWith('/api/')) return next()
