@@ -1,13 +1,16 @@
 import { app, BrowserWindow, Menu, shell } from 'electron'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createDisplayWindows } from './display-windows.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const APP_NAME = '星耀之夜抽奖系统'
 
 let server = null
 let baseUrl = ''
-let stageWindow = null
+let closePresentations = null
+let quitting = false
+const displayWindows = createDisplayWindows(createWindow, APP_NAME)
 
 app.setName(APP_NAME)
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
@@ -23,6 +26,9 @@ function createWindow(route = '/#/stage', options = {}) {
   const win = new BrowserWindow({
     width: options.width ?? 1440,
     height: options.height ?? 900,
+    x: options.x,
+    y: options.y,
+    fullscreen: options.fullscreen ?? false,
     minWidth: 1024,
     minHeight: 680,
     show: false,
@@ -40,11 +46,9 @@ function createWindow(route = '/#/stage', options = {}) {
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (isInternalUrl(url)) {
       const hash = new URL(url).hash || '#/stage'
-      createWindow(`/${hash}`, {
-        width: hash.startsWith('#/admin') ? 1280 : 1440,
-        height: hash.startsWith('#/admin') ? 820 : 900,
-        title: hash.startsWith('#/admin') ? `管理后台 · ${APP_NAME}` : APP_NAME,
-      })
+      if (hash.startsWith('#/admin')) displayWindows.openAdmin()
+      else if (hash.startsWith('#/presentation')) displayWindows.openSlides()
+      else displayWindows.openStage()
     } else {
       void shell.openExternal(url)
     }
@@ -57,7 +61,11 @@ function createWindow(route = '/#/stage', options = {}) {
     void shell.openExternal(url)
   })
 
-  win.once('ready-to-show', () => win.show())
+  win.once('ready-to-show', () => {
+    if (options.activate === false) { win.showInactive(); win.moveTop() }
+    else win.show()
+    win.flashFrame(false)
+  })
   void win.loadURL(`${baseUrl}${route}`)
   return win
 }
@@ -70,19 +78,12 @@ function installMenu() {
         {
           label: '打开抽奖大屏',
           accelerator: 'Ctrl+1',
-          click: () => {
-            if (stageWindow && !stageWindow.isDestroyed()) {
-              stageWindow.show()
-              stageWindow.focus()
-            } else {
-              stageWindow = createWindow('/#/stage')
-            }
-          },
+          click: () => displayWindows.openStage(),
         },
         {
           label: '打开管理后台',
           accelerator: 'Ctrl+2',
-          click: () => createWindow('/#/admin', { width: 1280, height: 820, title: `管理后台 · ${APP_NAME}` }),
+          click: () => displayWindows.openAdmin(),
         },
         { type: 'separator' },
         {
@@ -108,30 +109,21 @@ function installMenu() {
 async function boot() {
   process.env.LUCKY_NIGHT_DATA_DIR = path.join(app.getPath('userData'), 'data')
   const { startServer } = await import('../server/index.js')
-  const { setPresentationFocusHandler } = await import('../server/api.js')
-  setPresentationFocusHandler(() => {
-    if (!stageWindow || stageWindow.isDestroyed()) return
-    if (stageWindow.isMinimized()) stageWindow.restore()
-    stageWindow.show()
-    stageWindow.focus()
+  const { setPresentationFocusHandler, stopPresentations } = await import('../server/api.js')
+  closePresentations = stopPresentations
+  setPresentationFocusHandler((target) => {
+    if (!quitting) displayWindows.setPresentationTarget(target)
   })
   const started = await startServer({ port: 0, host: '127.0.0.1' })
   server = started.server
   baseUrl = `http://127.0.0.1:${started.port}`
 
   installMenu()
-  stageWindow = createWindow('/#/stage')
-  stageWindow.on('closed', () => {
-    stageWindow = null
-  })
+  displayWindows.openStage()
 }
 
 app.on('second-instance', () => {
-  if (stageWindow && !stageWindow.isDestroyed()) {
-    if (stageWindow.isMinimized()) stageWindow.restore()
-    stageWindow.show()
-    stageWindow.focus()
-  }
+  if (baseUrl) displayWindows.openStage()
 })
 
 app.whenReady().then(() => singleInstance ? boot() : undefined).catch((error) => {
@@ -141,7 +133,17 @@ app.whenReady().then(() => singleInstance ? boot() : undefined).catch((error) =>
 
 app.on('window-all-closed', () => app.quit())
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
   server?.close()
   server = null
+  if (!quitting && closePresentations) {
+    event.preventDefault()
+    quitting = true
+    // 关闭本应用持有的 PPT；PowerPoint 忙时最多等 8 秒，仍允许退出桌面端。
+    const deadline = setTimeout(() => app.quit(), 8000)
+    void closePresentations().finally(() => {
+      clearTimeout(deadline)
+      app.quit()
+    })
+  }
 })

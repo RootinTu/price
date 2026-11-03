@@ -11,6 +11,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { DATA_DIR, ensureData, readAll, writeSections, saveAsset, readAsset, deleteAssetFile, mimeOf, assetPath } from './store.js'
+import { createPresentationQueue } from './presentation-queue.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DIST = path.join(__dirname, '..', 'dist')
@@ -22,15 +23,31 @@ const execFileAsync = promisify(execFile)
 const eventClients = new Set()
 let focusStage = null
 const runningPresentations = new Set()
+const managedPresentations = new Set()
+const enqueuePresentation = createPresentationQueue()
 
 export function setPresentationFocusHandler(handler) {
   focusStage = handler
 }
 
-async function runPresentationCommand(action, source, page, rangeStart = 0, rangeEnd = 0) {
+function runPresentationCommand(...args) {
+  return enqueuePresentation(() => executePresentationCommand(...args))
+}
+
+export async function stopPresentations() {
+  await Promise.allSettled([...managedPresentations].map(async (source) => {
+    await runPresentationCommand('stop', source, 1)
+    managedPresentations.delete(source)
+    runningPresentations.delete(source)
+  }))
+}
+
+async function executePresentationCommand(action, source, page, rangeStart = 0, rangeEnd = 0) {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lucky-night-show-'))
   const script = path.join(workDir, 'control-pptx.ps1')
   try {
+    // 与 COM 指令排在同一队列，不能被别的窗口/轮询提前改变显示层级。
+    if (action === 'pause') focusStage?.('stage')
     // PowerShell 无法直接运行 ASAR 内的脚本。
     fs.writeFileSync(script, fs.readFileSync(path.join(__dirname, 'control-pptx.ps1')))
     const { stdout } = await execFileAsync('powershell.exe', [
@@ -39,8 +56,12 @@ async function runPresentationCommand(action, source, page, rangeStart = 0, rang
     ], { windowsHide: true, timeout: 45000, maxBuffer: 1024 * 1024 })
     const line = stdout.trim().split(/\r?\n/).at(-1)
     if (!line) throw new Error('PowerPoint 没有返回放映状态')
-    return JSON.parse(line)
+    const status = JSON.parse(line)
+    // 目标页准备好后才释放抽奖大屏层级，避免先露出 PPT 上次停留的旧页。
+    if (status.running && action !== 'status') focusStage?.('presentation')
+    return status
   } catch (error) {
+    if (action !== 'status') focusStage?.('stage')
     // 脚本失败时会在 stdout 最后一行输出带 error 字段的 JSON。
     // PowerShell 5.1 的 stderr 按 GBK 编码，直接透出 execFile 的 message
     // 会是一屏乱码，所以优先提炼脚本自己给的那句干净错误。
@@ -182,6 +203,33 @@ export async function handleApi(req, res) {
       }
     }
 
+    /* 抽奖与图片放映分别使用独立窗口，由流程播控选择哪一个在前台。 */
+    if (pathname === '/api/display-target' && req.method === 'POST') {
+      const { target } = JSON.parse((await readBody(req, 2048)).toString('utf8') || '{}')
+      if (!['stage', 'slides'].includes(target)) {
+        sendJson(res, 400, { error: '无效的投屏目标' })
+        return true
+      }
+      await enqueuePresentation(async () => {
+        if (target === 'stage') {
+          // 抽奖控制台也能直接开始抽奖，窗口切换不依赖操作员先去 PPT 播控页。
+          for (const source of [...runningPresentations]) {
+            await executePresentationCommand('pause', source, 1)
+            runningPresentations.delete(source)
+          }
+          const flow = readAll().settings.flow
+          const active = flow?.steps?.find((step) => step.id === flow.activeStepId)
+          if (flow?.activeStepId && active?.kind !== 'lottery') {
+            const saved = writeSections({ settings: { flow: { ...flow, activeStepId: null, slideIndex: 0 } } })
+            broadcastEvent('flow-changed', saved.rev)
+          }
+        }
+        focusStage?.(target)
+      })
+      sendJson(res, 200, { ok: true, target })
+      return true
+    }
+
     /* ---------------- 资源文件 ---------------- */
     if (pathname === '/api/presentation-control' && req.method === 'POST') {
       if (process.platform !== 'win32') {
@@ -190,7 +238,7 @@ export async function handleApi(req, res) {
       }
       const input = JSON.parse((await readBody(req, 2048)).toString('utf8') || '{}')
       const action = String(input.action || '')
-      if (!['start', 'goto', 'next', 'previous', 'stop', 'status'].includes(action)) {
+      if (!['start', 'goto', 'next', 'previous', 'pause', 'stop', 'status'].includes(action)) {
         sendJson(res, 400, { error: '无效的放映操作' })
         return true
       }
@@ -211,13 +259,15 @@ export async function handleApi(req, res) {
         return true
       }
       try {
+        if (action === 'start') managedPresentations.add(source)
         const status = await runPresentationCommand(action, source, page, rangeStart, rangeEnd)
+        if (action === 'stop') managedPresentations.delete(source)
         sendJson(res, 200, status)
         if (status.running) {
           runningPresentations.add(source)
         } else {
           const wasRunning = runningPresentations.delete(source)
-          if (wasRunning || action === 'stop' || action === 'next') focusStage?.()
+          if (action !== 'pause' && (wasRunning || action === 'stop' || action === 'next')) focusStage?.('stage')
         }
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error)

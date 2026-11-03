@@ -5,6 +5,7 @@ import { reloadToLatest, watchBuild } from './lib/buildCheck'
 import { ToastLayer } from './components/Toast'
 import LandingPage from './routes/LandingPage'
 import StagePage from './routes/StagePage'
+import PresentationPage from './routes/PresentationPage'
 import AdminPage from './routes/AdminPage'
 
 import './styles/base.css'
@@ -30,6 +31,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<LandingPage />} />
         <Route path="/stage" element={<StagePage />} />
+        <Route path="/presentation" element={<PresentationPage />} />
         <Route path="/admin" element={<Navigate to="/admin/overview" replace />} />
         <Route path="/admin/:section" element={<AdminPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

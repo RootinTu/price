@@ -49,7 +49,7 @@ export type FlowStep = {
   kind: 'slides' | 'lottery' | 'interlude'
   /**
    * 本环节要上屏的页，按播放顺序。是 `sourcePages` 的子集。
-   * 翻页走到最后一页就进下一环节，不会越界播到别的轮次去。
+   * 播控台翻到最后一页时进入下一环节；原生窗口也可独立自由翻整份 PPT。
    */
   slideAssetIds: string[]
   /**
@@ -69,7 +69,7 @@ export type FlowStep = {
 
 export type EventFlow = {
   steps: FlowStep[]
-  /** null 表示沿用原来的抽奖大屏。 */
+  /** null 为抽奖大屏；deck:<素材 ID> 为直接播放整份 PPT，不创建编排环节。 */
   activeStepId: string | null
   slideIndex: number
   /** PPTX 素材库：第二轮想用同一份 deck 的另外几页时，直接从这里挑，不必再导一次。 */

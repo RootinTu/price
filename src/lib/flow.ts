@@ -1,7 +1,20 @@
-import type { EventFlow, FlowSlidePage, FlowStep } from '../store/types'
+import type { EventFlow, FlowDeck, FlowSlidePage, FlowStep } from '../store/types'
+
+export function deckPlaybackId(deck: FlowDeck): string {
+  return `deck:${deck.id}`
+}
 
 export function activeFlowStep(flow: EventFlow): FlowStep | null {
-  return flow.steps.find((step) => step.id === flow.activeStepId) ?? null
+  const step = flow.steps.find((item) => item.id === flow.activeStepId)
+  if (step) return step
+  // 直接播放素材库 PPT 是一个临时播放位置，不向编排列表追加环节。
+  const deck = flow.decks?.find((item) => deckPlaybackId(item) === flow.activeStepId)
+  if (!deck) return null
+  return {
+    id: deckPlaybackId(deck), title: deck.name, kind: 'slides',
+    slideAssetIds: deck.pages.map((page) => page.assetId), sourcePages: deck.pages,
+    pptxAssetId: deck.pptxAssetId, nativePlayback: !!deck.pptxAssetId, prizeId: null,
+  }
 }
 
 export function startIndexOf(step: FlowStep): number {
@@ -102,7 +115,9 @@ export function adjacentFlowPosition(flow: EventFlow, delta: -1 | 1): { id: stri
       return { id: current.id, slideIndex: nextSlide }
     }
   }
-  const index = flow.steps.findIndex((step) => step.id === current.id) + delta
+  const currentIndex = flow.steps.findIndex((step) => step.id === current.id)
+  if (currentIndex < 0) return null
+  const index = currentIndex + delta
   const next = flow.steps[index]
   if (!next) return null
   return {

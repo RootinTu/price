@@ -98,8 +98,15 @@ export async function uploadPresentation(file: File): Promise<{ slideAssetIds: s
   return { slideAssetIds: result.slideAssetIds, pptxAssetId: result.pptxAssetId }
 }
 
-export type PresentationAction = 'start' | 'goto' | 'next' | 'previous' | 'stop' | 'status'
+export type PresentationAction = 'start' | 'goto' | 'next' | 'previous' | 'pause' | 'stop' | 'status'
 export type PresentationStatus = { running: boolean; slide: number; count: number; clickIndex?: number; clickCount?: number }
+
+export async function setDisplayTarget(target: 'stage' | 'slides'): Promise<void> {
+  const res = await fetch('/api/display-target', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target }),
+  })
+  if (!res.ok) throw new Error('投屏窗口切换失败，请检查本地服务')
+}
 
 export async function controlPresentation(action: PresentationAction, assetId: string, page?: number, range?: { start: number; end: number }): Promise<PresentationStatus> {
   const res = await fetch('/api/presentation-control', {

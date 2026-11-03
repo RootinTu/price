@@ -3,9 +3,9 @@ import { useStore } from '../store/useStore'
 import { useLive } from '../store/live'
 import { useStorage } from '../lib/persist'
 import { removeAsset, saveAsset } from '../lib/assets'
-import { controlPresentation, patchState, uploadPresentation } from '../lib/api'
+import { controlPresentation, patchState, setDisplayTarget, uploadPresentation } from '../lib/api'
 import { uid } from '../lib/random'
-import { activeFlowStep, adjacentFlowPosition, nativeDeckOf, nativePageOf, nativeRangeOf, reorderSelection, selectionIndexOfDeckPage, sourcePagesOf, startIndexOf } from '../lib/flow'
+import { activeFlowStep, adjacentFlowPosition, deckPlaybackId, nativeDeckOf, nativePageOf, reorderSelection, selectionIndexOfDeckPage, sourcePagesOf, startIndexOf } from '../lib/flow'
 import { toast, toastError } from '../components/Toast'
 import { Section } from './ui'
 import { FlowPageEditor } from './FlowPageEditor'
@@ -57,13 +57,20 @@ export function FlowSection() {
   const [openPages, setOpenPages] = useState<string | null>(null)
   const [showReuse, setShowReuse] = useState(false)
   const [reuseDeckId, setReuseDeckId] = useState('')
+  const [reuseMode, setReuseMode] = useState<'single' | 'range'>('single')
   const [reuseFrom, setReuseFrom] = useState(1)
   const [reuseTo, setReuseTo] = useState(1)
+  const [reuseFinished, setReuseFinished] = useState(false)
+  const [playerDeckId, setPlayerDeckId] = useState('')
+  const [playerPage, setPlayerPage] = useState(1)
   const commandBusy = useRef(false)
   const active = activeFlowStep(flow)
   const activeIndex = flow.steps.findIndex((step) => step.id === flow.activeStepId)
   const reusableDecks = (flow.decks ?? []).filter((deck) => deck.pages.length > 0)
   const reuseDeck = reusableDecks.find((deck) => deck.id === reuseDeckId) ?? reusableDecks[0] ?? null
+  const playerDeck = reusableDecks.find((deck) => deck.id === playerDeckId) ?? reusableDecks[0] ?? null
+  const playerPageValue = playerDeck?.pages.some((page, index) => (page.pptxPage ?? index + 1) === playerPage)
+    ? playerPage : playerDeck?.pages[0]?.pptxPage ?? 1
 
   const append = (step: FlowStep) => {
     const current = useStore.getState().flow
@@ -115,20 +122,26 @@ export function FlowSection() {
   }
 
   const reusePresentation = () => {
-    if (!reuseDeck) return
+    if (!reuseDeck || (reuseMode === 'single' && reuseFinished)) return
     const last = reuseDeck.pages.length
     const from = Math.max(1, Math.min(last, Math.floor(reuseFrom) || 1))
-    const to = Math.max(1, Math.min(last, Math.floor(reuseTo) || last))
+    const to = reuseMode === 'single' ? from : Math.max(1, Math.min(last, Math.floor(reuseTo) || last))
     const lo = Math.min(from, to)
     const hi = Math.max(from, to)
     const selected = reuseDeck.pages.slice(lo - 1, hi).map((page) => page.assetId)
-    const title = lo === 1 && hi === last
-      ? `${reuseDeck.name} · 再次播放`
-      : `${reuseDeck.name} · 第 ${lo}–${hi} 页`
+    const title = lo === hi
+      ? `${reuseDeck.name} · 第 ${lo} 页`
+      : lo === 1 && hi === last ? `${reuseDeck.name} · 再次播放` : `${reuseDeck.name} · 第 ${lo}–${hi} 页`
     const step = newStep('slides', title, selected, null, reuseDeck.pptxAssetId, reuseDeck.pages)
     append(step)
-    setOpenPages(step.id)
-    setShowReuse(false)
+    if (reuseMode === 'single') {
+      // 连续排流程时保留面板和 PPT，只把页码推进一页；末页停住，避免误加重复环节。
+      setReuseFrom(Math.min(last, from + 1))
+      setReuseFinished(from === last)
+    } else {
+      setOpenPages(step.id)
+      setShowReuse(false)
+    }
   }
 
   const syncCue = async () => {
@@ -147,36 +160,37 @@ export function FlowSection() {
     commandBusy.current = true
     setCueBusy(true)
     try {
-      const before = activeFlowStep(useStore.getState().flow)
-      const next = useStore.getState().flow.steps.find((step) => step.id === id)
+      const currentFlow = useStore.getState().flow
+      const before = activeFlowStep(currentFlow)
+      const next = activeFlowStep({ ...currentFlow, activeStepId: id })
       // 环节可能只取了 deck 里的几页，原生放映要按「原始页码」跳，不能按本环节的第几屏
-      const beforeDeck = before ? nativeDeckOf(before) : null
-      const nextDeck = next ? nativeDeckOf(next) : null
-      const sameNative = before?.id === id && !!before?.pptxAssetId && !!beforeDeck && !!before?.nativePlayback
-      if (before && beforeDeck && sameNative && storageMode === 'json') {
-        const page = nativePageOf(before, slideIndex)
-        let status = await controlPresentation('goto', beforeDeck, page)
-        if (!status.running) status = await controlPresentation('start', beforeDeck, page, nativeRangeOf(before))
-        setNativeRunning(true)
-        setNativeClick({ index: status.clickIndex ?? 0, count: status.clickCount ?? 0 })
-      }
+      const beforeDeck = before?.nativePlayback ? nativeDeckOf(before) : null
+      const nextDeck = next?.nativePlayback ? nativeDeckOf(next) : null
       if (phase === 'done') resetLive()
       activateFlowStep(id, slideIndex)
       await syncCue()
-      if (before && beforeDeck && before.nativePlayback && before.id !== id && storageMode === 'json') {
-        await controlPresentation('stop', beforeDeck)
+      if (beforeDeck && beforeDeck !== nextDeck && storageMode === 'json') {
+        // 抽奖/幕间只收起放映，保留已打开的 PPT，回来时复用原窗口。
+        await controlPresentation('pause', beforeDeck)
         setNativeRunning(false)
         setNativeClick(null)
       }
-      if (next && nextDeck && next.nativePlayback && before?.id !== id && storageMode === 'json') {
-        const status = await controlPresentation('start', nextDeck, nativePageOf(next, slideIndex), nativeRangeOf(next))
-        setNativeRunning(true)
+      if (next && nextDeck && storageMode === 'json') {
+        // start 在已有放映上仅跳页；判断文件来源，不再按环节 ID 关闭重开。
+        const status = await controlPresentation('start', nextDeck, nativePageOf(next, slideIndex))
+        setNativeRunning(status.running)
         setNativeClick({ index: status.clickIndex ?? 0, count: status.clickCount ?? 0 })
+      } else if (storageMode === 'json') {
+        await setDisplayTarget(next?.kind === 'slides' || next?.kind === 'interlude' ? 'slides' : 'stage')
       }
     } catch (error) {
       setNativeRunning(false)
       setNativeClick(null)
-      toastError(error instanceof Error ? error.message : 'PPT 放映操作失败，已显示静态幻灯片')
+      const fallback = activeFlowStep(useStore.getState().flow)
+      if (storageMode === 'json' && (fallback?.kind === 'slides' || fallback?.kind === 'interlude')) {
+        await setDisplayTarget('slides').catch(() => {})
+      }
+      toastError(error instanceof Error ? error.message : 'PPT 放映操作失败，请在流程编排检查放映状态')
     } finally {
       commandBusy.current = false
       setCueBusy(false)
@@ -200,11 +214,8 @@ export function FlowSection() {
         if (!before.running) {
           setNativeRunning(false)
           setNativeClick(null)
-          const next = delta > 0 ? flow.steps[activeIndex + 1] : null
-          if (next) {
-            commandBusy.current = false
-            await activate(next.id, startIndexOf(next))
-          }
+          commandBusy.current = false
+          await activate(step.id, flow.slideIndex)
           return
         }
         const selectedIndex = selectionIndexOfDeckPage(step, before.slide)
@@ -217,14 +228,13 @@ export function FlowSection() {
         } else {
           const nextIndex = index + delta
           if (nextIndex < 0 || nextIndex >= step.slideAssetIds.length) {
-            const next = flow.steps[activeIndex + delta]
+            const next = activeIndex >= 0 ? flow.steps[activeIndex + delta] : null
             if (next) {
               commandBusy.current = false
               await activate(next.id, delta < 0 && next.kind === 'slides' ? Math.max(0, next.slideAssetIds.length - 1) : startIndexOf(next))
             } else if (delta > 0) {
-              await controlPresentation('stop', deck)
-              setNativeRunning(false)
-              setNativeClick(null)
+              commandBusy.current = false
+              await activate(null)
             }
             return
           }
@@ -247,7 +257,7 @@ export function FlowSection() {
           setNativeRunning(false)
           setNativeClick(null)
           if (delta > 0) {
-            const next = flow.steps[activeIndex + 1]
+            const next = activeIndex >= 0 ? flow.steps[activeIndex + 1] : null
             if (next) {
               commandBusy.current = false
               await activate(next.id, startIndexOf(next))
@@ -268,6 +278,15 @@ export function FlowSection() {
 
   const nativeDeck = active ? nativeDeckOf(active) : null
   useEffect(() => {
+    if (!active || !nativeDeck) return
+    const deck = flow.decks?.find((item) => item.pptxAssetId === nativeDeck)
+    if (deck) {
+      setPlayerDeckId(deck.id)
+      setPlayerPage(nativePageOf(active, flow.slideIndex))
+    }
+  }, [active?.id, nativeDeck, flow.slideIndex, flow.decks])
+
+  useEffect(() => {
     const stepId = active?.id ?? null
     if (!stepId || !nativeDeck || !active?.nativePlayback || storageMode !== 'json') {
       setNativeRunning(false)
@@ -285,7 +304,7 @@ export function FlowSection() {
         setNativeClick(status.running ? { index: status.clickIndex ?? 0, count: status.clickCount ?? 0 } : null)
         const current = useStore.getState().flow
         if (status.running && status.slide > 0 && current.activeStepId === stepId) {
-          const step = current.steps.find((item) => item.id === stepId)
+          const step = activeFlowStep(current)
           const index = step ? selectionIndexOfDeckPage(step, status.slide) : -1
           if (index >= 0 && index !== current.slideIndex) activateFlowStep(stepId, index)
         }
@@ -381,14 +400,16 @@ export function FlowSection() {
     }
   }
 
-  return (
-    <>
+  const flowEditor = (
       <Section title="现场流程" sub="RUN OF SHOW">
         <p className="flow-help">
           按顺序放入 PPT、抽奖和幕间页。PPTX 默认使用本机 PowerPoint 原生放映，保留原文件动画和转场；
           大屏窗口会在放映后返回抽奖画面。投影屏幕请先在 PowerPoint 的“幻灯片放映”设置中选好。
-          每个 PPT 环节点「选页」可只留要用的那几页（翻页到最后一页就进下一环节，不会越界），
-          需要再次播放同一份 PPT 时，点「复用已导入 PPT」建一个独立环节，选好页码后可反复上屏。
+          同一份 PPT 只打开一次，切换环节直接跳到对应页；抽奖时暂时收起放映，返回 PPT 时复用原窗口。
+          抽奖大屏只显示抽奖，PPT 在 PowerPoint 中独立放映；切换环节会自动切换前后台。
+          无需逐页排流程时，可在下方播控台直接选 PPT 和页码播放。
+          每个 PPT 环节点「选页」可只留要用的那几页，使用播控台翻页到边界时进入相邻环节。
+          需要逐页排流程时，点「复用已导入 PPT」：每次加入一页，页码自动递增，中间可随时插入抽奖环节。
         </p>
         <div className="flow-toolbar">
           <input ref={pptInput} type="file" accept=".pptx" hidden onChange={(e) => { void handlePptx(e.target.files?.[0]); e.target.value = '' }} />
@@ -399,11 +420,7 @@ export function FlowSection() {
           <button type="button" className="btn btn-outline" disabled={busy} onClick={() => imageInput.current?.click()}>
             ＋ 导入幻灯片图片
           </button>
-          <button type="button" className="btn btn-outline" disabled={busy || reusableDecks.length === 0} onClick={() => {
-            setReuseFrom(1)
-            setReuseTo(reuseDeck?.pages.length ?? 1)
-            setShowReuse((open) => !open)
-          }}>
+          <button type="button" className="btn btn-outline" disabled={busy || reusableDecks.length === 0} onClick={() => setShowReuse((open) => !open)}>
             ＋ 复用已导入 PPT
           </button>
           <button type="button" className="btn btn-outline" disabled={busy} onClick={() => append(newStep('slides', 'PPT 环节', [], null, null, []))}>
@@ -418,25 +435,38 @@ export function FlowSection() {
         </div>
 
         {showReuse && reuseDeck && (
-          <div className="flow-reuse">
+          <form className="flow-reuse" onSubmit={(e) => { e.preventDefault(); reusePresentation() }}>
             <label>已有 PPT
               <select aria-label="选择要复用的 PPT" value={reuseDeck.id} onChange={(e) => {
                 setReuseDeckId(e.target.value)
                 setReuseFrom(1)
                 setReuseTo(reusableDecks.find((deck) => deck.id === e.target.value)?.pages.length ?? 1)
+                setReuseFinished(false)
               }}>
                 {reusableDecks.map((deck) => <option key={deck.id} value={deck.id}>{deck.name}（{deck.pages.length} 页）</option>)}
               </select>
             </label>
-            <label>从第
-              <input type="number" min={1} max={reuseDeck.pages.length} value={reuseFrom} aria-label="复用起始页" onChange={(e) => setReuseFrom(Number(e.target.value) || 1)} />
+            <div className="flow-reuse-modes" role="group" aria-label="PPT 复用方式">
+              <button type="button" className={`chip${reuseMode === 'single' ? ' on' : ''}`} aria-pressed={reuseMode === 'single'} onClick={() => { setReuseMode('single'); setReuseFinished(false) }}>单页连续添加</button>
+              <button type="button" className={`chip${reuseMode === 'range' ? ' on' : ''}`} aria-pressed={reuseMode === 'range'} onClick={() => { setReuseMode('range'); setReuseTo(reuseDeck.pages.length); setReuseFinished(false) }}>多页范围</button>
+            </div>
+            <label>{reuseMode === 'single' ? '播放第' : '从第'}
+              <input type="number" min={1} max={reuseDeck.pages.length} step={1} value={reuseFrom} aria-label={reuseMode === 'single' ? '复用页码' : '复用起始页'} onChange={(e) => { setReuseFrom(Number(e.target.value) || 1); setReuseFinished(false) }} />
+              {reuseMode === 'single' && '页'}
             </label>
-            <label>到第
+            {reuseMode === 'range' && <label>到第
               <input type="number" min={1} max={reuseDeck.pages.length} value={reuseTo} aria-label="复用结束页" onChange={(e) => setReuseTo(Number(e.target.value) || 1)} />页
-            </label>
-            <button type="button" className="btn btn-primary btn-sm" onClick={reusePresentation}>加入流程</button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowReuse(false)}>取消</button>
-          </div>
+            </label>}
+            <button type="submit" className="btn btn-primary btn-sm" disabled={reuseMode === 'single' && reuseFinished}>
+              {reuseMode === 'range' ? '加入流程' : reuseFinished ? '已添加到最后一页' : `＋ 添加第 ${reuseFrom} 页`}
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowReuse(false)}>收起</button>
+            <p className="flow-reuse-hint" role="status">
+              {reuseMode === 'range'
+                ? '所选范围作为一个 PPT 环节，按顺序播放。'
+                : reuseFinished ? '最后一页已加入流程。修改页码可再次添加指定页。' : '每次只添加一页，添加后自动选中下一页；可用回车连续添加。穿插抽奖后，继续从当前页添加。'}
+            </p>
+          </form>
         )}
 
         {flow.steps.length === 0 ? (
@@ -483,10 +513,11 @@ export function FlowSection() {
                               void (async () => {
                                 try {
                                   if (enabled) {
-                                    await controlPresentation('start', deck, nativePageOf(step, flow.slideIndex), nativeRangeOf(step))
+                                    await controlPresentation('start', deck, nativePageOf(step, flow.slideIndex))
                                     setNativeRunning(true)
                                   } else {
-                                    await controlPresentation('stop', deck)
+                                    await controlPresentation('pause', deck)
+                                    await setDisplayTarget('slides')
                                     setNativeRunning(false)
                                     setNativeClick(null)
                                   }
@@ -512,8 +543,9 @@ export function FlowSection() {
                   <button type="button" className="btn btn-ghost btn-sm" aria-label={`删除${step.title}`} disabled={cueBusy || (phase === 'rolling' && step.id === flow.activeStepId)} onClick={() => {
                     const deck = nativeDeckOf(step) ?? step.pptxAssetId
                     if (step.id === flow.activeStepId && deck && step.nativePlayback) {
-                      void controlPresentation('stop', deck).catch(() => {})
+                      void controlPresentation('pause', deck).catch(() => {})
                     }
+                    if (step.id === flow.activeStepId && storageMode === 'json') void setDisplayTarget('stage').catch(() => {})
                     if (step.id === openPages) setOpenPages(null)
                     setFlow({ ...flow, steps: flow.steps.filter((item) => item.id !== step.id), activeStepId: flow.activeStepId === step.id ? null : flow.activeStepId })
                   }}>✕</button>
@@ -533,43 +565,67 @@ export function FlowSection() {
           </ol>
         )}
       </Section>
+  )
 
+  return (
+    <>
       <Section title="播控台" sub="LIVE CUE">
+        {playerDeck && (
+          <form className="flow-reuse flow-direct-player" onSubmit={(e) => {
+            e.preventDefault()
+            const index = playerDeck.pages.findIndex((page, position) => (page.pptxPage ?? position + 1) === playerPageValue)
+            if (index >= 0) void activate(deckPlaybackId(playerDeck), index)
+          }}>
+            <label>直接播放 PPT
+              <select aria-label="直接播放的 PPT" value={playerDeck.id} disabled={cueBusy} onChange={(e) => { setPlayerDeckId(e.target.value); setPlayerPage(1) }}>
+                {reusableDecks.map((deck) => <option key={deck.id} value={deck.id}>{deck.name}（{deck.pages.length} 页）</option>)}
+              </select>
+            </label>
+            <label>原始第
+              <select className="flow-direct-page" aria-label="直接播放原始页码" value={playerPageValue} disabled={cueBusy} onChange={(e) => setPlayerPage(Number(e.target.value))}>
+                {playerDeck.pages.map((page, index) => <option key={page.assetId} value={page.pptxPage ?? index + 1}>{page.pptxPage ?? index + 1}</option>)}
+              </select>页
+            </label>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={phase === 'rolling' || cueBusy}>播放 / 跳到此页</button>
+            <p className="flow-reuse-hint">直接控制整份已导入 PPT，不新增流程环节。打开一次后，可在同一窗口自由跳页，动画继续由 PowerPoint 播放。</p>
+          </form>
+        )}
         <div className="flow-live">
           <div>
             <small>当前大屏</small>
             <strong>{active ? active.title : '原抽奖大屏'}</strong>
             <span>
               {active?.kind === 'slides'
-                ? `第 ${flow.slideIndex + 1} / ${active.slideAssetIds.length} 页${nativeRunning && nativeClick?.count ? ` · 动画 ${nativeClick.index}/${nativeClick.count}` : ''}`
+                ? `${active.nativePlayback ? `原 PPT 第 ${nativePageOf(active, flow.slideIndex)} 页 · ` : ''}${activeIndex < 0 ? '整份 PPT' : '本环节'} ${flow.slideIndex + 1} / ${active.slideAssetIds.length} 页${nativeRunning && nativeClick?.count ? ` · 动画 ${nativeClick.index}/${nativeClick.count}` : ''}`
                 : active?.kind === 'lottery'
                   ? `抽奖 · ${prizes.find((p) => p.id === active.prizeId)?.name ?? '未选择奖项'}`
                   : active?.kind === 'interlude' ? '幕间画面' : '尚未开始流程'}
             </span>
           </div>
           <div className="flow-live-actions">
-            <button type="button" className="btn btn-outline" disabled={phase === 'rolling' || activeIndex <= 0} onClick={() => changeStep(-1)}>← 上一环节</button>
+            <button type="button" className="btn btn-outline" disabled={phase === 'rolling' || cueBusy || activeIndex <= 0} onClick={() => changeStep(-1)}>← 上一环节</button>
             {active?.kind === 'slides' && (
               <>
-                <label className="flow-page-picker">跳到第
+                <label className="flow-page-picker">{active.nativePlayback ? '跳到原始第' : '跳到第'}
                   <select aria-label="选择幻灯片页码" value={flow.slideIndex + 1} disabled={cueBusy} onChange={(e) => {
                     const page = Number(e.target.value)
-                    patchStepState(active.id, { startSlideIndex: page - 1 })
+                    if (activeIndex >= 0) patchStepState(active.id, { startSlideIndex: page - 1 })
                     void activate(active.id, page - 1)
                   }}>
-                    {active.slideAssetIds.map((_, index) => <option key={index} value={index + 1}>{index + 1}</option>)}
+                    {active.slideAssetIds.map((_, index) => <option key={index} value={index + 1}>{active.nativePlayback ? nativePageOf(active, index) : index + 1}</option>)}
                   </select>页
                 </label>
                 <button type="button" className="btn btn-outline" disabled={cueBusy || (!active.nativePlayback && flow.slideIndex <= 0)} onClick={() => void turnSlide(-1)}>上一动画 / 页</button>
                 <button type="button" className="btn btn-primary" disabled={cueBusy} onClick={() => void turnSlide(1)}>下一动画 / 页 →</button>
               </>
             )}
-            <button type="button" className="btn btn-primary" disabled={phase === 'rolling' || !flow.steps[activeIndex + 1]} onClick={() => changeStep(1)}>下一环节 →</button>
-            <button type="button" className="btn btn-ghost" disabled={phase === 'rolling' || cueBusy || !active} onClick={() => void activate(null)}>退出流程</button>
+            <button type="button" className="btn btn-primary" disabled={phase === 'rolling' || cueBusy || (active ? activeIndex < 0 || !flow.steps[activeIndex + 1] : !flow.steps.length)} onClick={() => changeStep(1)}>{active ? '下一环节 →' : '开始流程 →'}</button>
+            <button type="button" className="btn btn-ghost" disabled={phase === 'rolling' || cueBusy || !active} onClick={() => void activate(null)}>返回抽奖</button>
           </div>
         </div>
-        <p className="hint">{active?.kind === 'slides' && active.nativePlayback ? (nativeRunning ? 'PowerPoint 正在原生放映：可用遥控器或方向键逐步播放动画，也可在此选页。' : '原生放映未运行，当前显示静态预览；点击“上屏”启动。') : '图片播放可在大屏用 ← / → 翻页。'} 切换抽奖环节会自动选中奖项。</p>
+        <p className="hint">{active?.kind === 'slides' && active.nativePlayback ? (nativeRunning ? 'PowerPoint 正在原生放映：可用遥控器或方向键逐步播放动画，也可在此选页。' : '原生放映已收起，当前显示静态预览；点击“播放 / 跳到此页”或环节的“上屏”恢复。') : '图片播放可在大屏用 ← / → 翻页。'} 切换抽奖环节会自动选中奖项。</p>
       </Section>
+      {flowEditor}
     </>
   )
 }

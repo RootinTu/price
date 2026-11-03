@@ -512,6 +512,10 @@
 .flow-reuse select, .flow-reuse input { min-height: 34px; padding: 5px 8px; border: 1px solid #e4bf7955; border-radius: 7px; color: #f9e7c5; background: #24192b; }
 .flow-reuse select { min-width: 200px; max-width: min(360px, 55vw); }
 .flow-reuse input { width: 60px; }
+.flow-reuse-modes { display: flex; flex-wrap: wrap; gap: 5px; align-self: center; }
+.flow-reuse-hint { flex-basis: 100%; margin: 0; color: #b8a68e; font-size: 12px; line-height: 1.6; }
+.flow-direct-player { margin: 0 0 18px; }
+.flow-direct-player .flow-direct-page { min-width: 70px; max-width: 90px; }
 .flow-empty {
   padding: 28px;
   border: 1px dashed #d6bc8b55;

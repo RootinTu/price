@@ -13,7 +13,7 @@ import type {
   StageCopy,
   WinRecord,
 } from './types'
-import { normalizePages, sourcePagesOf } from '../lib/flow'
+import { activeFlowStep, normalizePages, sourcePagesOf } from '../lib/flow'
 import { demoPeople } from '../lib/csv'
 import { uid } from '../lib/random'
 import { DEFAULT_COPY } from '../lib/theme'
@@ -246,13 +246,14 @@ function normalizeFlow(flow: EventFlow | undefined, prizes: readonly Prize[]): E
           : null,
       }
     })
-  const active = steps.find((step) => step.id === flow.activeStepId)
+  const decks = normalizeDecks(flow, steps)
+  const active = activeFlowStep({ ...flow, steps, decks })
   const maxSlide = active?.kind === 'slides' ? Math.max(0, active.slideAssetIds.length - 1) : 0
   return {
     steps,
     activeStepId: active?.id ?? null,
     slideIndex: Math.max(0, Math.min(maxSlide, Math.floor(Number(flow.slideIndex) || 0))),
-    decks: normalizeDecks(flow, steps),
+    decks,
   }
 }
 

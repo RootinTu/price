@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useStore, prizeLimit } from '../store/useStore'
 import { useLive } from '../store/live'
+import { useStorage } from '../lib/persist'
+import { setDisplayTarget } from '../lib/api'
 import { usePool, useEffectiveBatch, useUsedCounts, useCurrentPrize } from '../hooks/useLottery'
 import { deptGroups } from '../lib/draw'
 import { SFX_LABELS, playSfx } from '../lib/audio'
@@ -40,6 +42,8 @@ export function ConsoleSection() {
 
   const [askReset, setAskReset] = useState(false)
   const [stopReady, setStopReady] = useState(false)
+  const preparingDraw = useRef(false)
+  const storageMode = useStorage((s) => s.mode)
 
   const stageOnline = peers.some((p) => p.role === 'stage')
   const rolling = phase === 'rolling'
@@ -53,7 +57,7 @@ export function ConsoleSection() {
     return () => clearTimeout(timer)
   }, [rolling])
 
-  const handleDraw = () => {
+  const handleDraw = async () => {
     if (rolling) {
       if (!stopReady) return
       stopDraw()
@@ -63,8 +67,15 @@ export function ConsoleSection() {
       toast('当前奖项已抽完，或没有可参与人员')
       return
     }
-    startDraw()
-    if (!stageOnline) toast('大屏未连接，本轮结果会在打开大屏后同步显示')
+    if (preparingDraw.current) return
+    preparingDraw.current = true
+    try {
+      if (storageMode === 'json') await setDisplayTarget('stage')
+      startDraw()
+      if (!stageOnline) toast('大屏未连接，本轮结果会在打开大屏后同步显示')
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '无法切换到抽奖大屏')
+    } finally { preparingDraw.current = false }
   }
 
   // 该奖项本轮最多能抽几个

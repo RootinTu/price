@@ -1,5 +1,5 @@
 ﻿param(
-  [Parameter(Mandatory = $true)][ValidateSet('start', 'goto', 'next', 'previous', 'stop', 'status')][string]$Action,
+  [Parameter(Mandatory = $true)][ValidateSet('start', 'goto', 'next', 'previous', 'pause', 'stop', 'status')][string]$Action,
   [Parameter(Mandatory = $true)][string]$Source,
   [int]$Page = 1,
   [int]$RangeStart = 0,
@@ -13,6 +13,70 @@ $show = $null
 $script:comMode = 'none'
 $appLabel = 'unknown'
 $script:skippedSettings = @()
+
+# 切到抽奖时把放映留在后台，保留同一文稿和窗口；自动切换不抢键盘焦点。
+Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+namespace LuckyNight {
+  public static class PresentationWindow {
+    private delegate bool EnumWindow(IntPtr handle, IntPtr param);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindow callback, IntPtr param);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr handle, StringBuilder text, int maximum);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr handle, StringBuilder text, int maximum);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr handle);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr handle, IntPtr after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr handle, uint command);
+    [StructLayout(LayoutKind.Sequential)] private struct FlashInfo {
+      public uint size; public IntPtr handle; public uint flags; public uint count; public uint timeout;
+    }
+    [DllImport("user32.dll")] private static extern bool FlashWindowEx(ref FlashInfo info);
+    private static void StopAttention(IntPtr handle) {
+      if (handle == IntPtr.Zero) return;
+      var info = new FlashInfo { size = (uint)Marshal.SizeOf(typeof(FlashInfo)), handle = handle, flags = 0 };
+      FlashWindowEx(ref info);
+    }
+    public static void Present(IntPtr handle, bool front) {
+      if (handle == IntPtr.Zero) return;
+      // SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW
+      const uint flags = 0x0053;
+      SetWindowPos(handle, new IntPtr(front ? -1 : -2), 0, 0, 0, 0, flags);
+      if (!front) SetWindowPos(handle, new IntPtr(1), 0, 0, 0, 0, flags); // HWND_BOTTOM
+      StopAttention(handle);
+      StopAttention(GetWindow(handle, 4)); // GW_OWNER: 清除本次放映给 PowerPoint 按钮留下的闪烁。
+    }
+    public static IntPtr Find(string name) {
+      IntPtr found = IntPtr.Zero;
+      string stem = System.IO.Path.GetFileNameWithoutExtension(name);
+      EnumWindows(delegate(IntPtr handle, IntPtr param) {
+        var windowClass = new StringBuilder(256);
+        GetClassName(handle, windowClass, windowClass.Capacity);
+        if (!windowClass.ToString().Equals("screenClass", StringComparison.OrdinalIgnoreCase)) return true;
+        var title = new StringBuilder(2048);
+        GetWindowText(handle, title, title.Capacity);
+        if (title.ToString().IndexOf(name, StringComparison.OrdinalIgnoreCase) < 0 &&
+            title.ToString().IndexOf(stem, StringComparison.OrdinalIgnoreCase) < 0) return true;
+        found = handle;
+        return false;
+      }, IntPtr.Zero);
+      return found;
+    }
+  }
+}
+'@
+
+function Get-ShowHandle($show) {
+  # Microsoft PowerPoint 的 SlideShowWindow 并不保证暴露 HWND；用唯一资源文件名
+  # 定位本放映的 screenClass 窗口，EnumWindows 也能找到已隐藏的窗口。
+  try { if ($show.HWND) { return [IntPtr][long]$show.HWND } } catch { }
+  return [LuckyNight.PresentationWindow]::Find([string]$show.Presentation.Name)
+}
+
+function Show-PresentationWindow($show) {
+  try { $show.View.State = 1 } catch { } # ppSlideShowRunning
+  [LuckyNight.PresentationWindow]::Present((Get-ShowHandle $show), $true)
+}
 
 # 诊断日志：桌面端设置了 LUCKY_NIGHT_DATA_DIR，子进程会继承。
 # 现场机器再出「属性不存在」这类无法复现的问题时，这里有据可查。
@@ -43,12 +107,24 @@ function Get-ShowStatus($show) {
   $count = 0
   $clickIndex = 0
   $clickCount = 0
+  $visible = $true
+  $windowHandle = 0
+  $paused = $false
+  try { $paused = [int]$show.View.State -eq 2 } catch { }
+  try {
+    $windowHandle = (Get-ShowHandle $show).ToInt64()
+    if ($windowHandle -ne 0) { $visible = [LuckyNight.PresentationWindow]::IsWindowVisible([IntPtr]$windowHandle) }
+  } catch { }
   try { $slide = [int]$show.View.Slide.SlideIndex } catch { }
   try { $count = [int]$show.Presentation.Slides.Count } catch { }
   try { $clickIndex = [Math]::Max(0, [int]$show.View.GetClickIndex()) } catch { }
   try { $clickCount = [Math]::Max(0, [int]$show.View.GetClickCount()) } catch { }
   return @{
-    running = $true
+    running = $visible -and -not $paused
+    visible = $visible
+    paused = $paused
+    loaded = $true
+    windowHandle = $windowHandle
     slide = $slide
     count = $count
     clickIndex = $clickIndex
@@ -125,16 +201,16 @@ try {
       $presentation = $powerPoint.Presentations.Open($Source, -1, 0, 0)
     }
     $Page = [Math]::Max(1, [Math]::Min($Page, $presentation.Slides.Count))
-    $first = if ($RangeStart -gt 0) { [Math]::Max(1, [Math]::Min($RangeStart, $Page)) } else { $Page }
-    $last = if ($RangeEnd -gt 0) { [Math]::Max($Page, [Math]::Min($RangeEnd, $presentation.Slides.Count)) } else { $presentation.Slides.Count }
     if (-not $show) {
       $settings = $presentation.SlideShowSettings
       Set-ShowSetting $settings 'ShowType' 1            # ppShowTypeSpeaker
       Set-ShowSetting $settings 'ShowPresenterView' 0
       Set-ShowSetting $settings 'ShowWithAnimation' -1
-      Set-ShowSetting $settings 'RangeType' 2           # ppShowSlideRange
-      Set-ShowSetting $settings 'StartingSlide' $first
-      Set-ShowSetting $settings 'EndingSlide' $last
+      # 一次载入整份文件，流程边界由播控台处理，不能把放映锁死在前一个环节的单页。
+      Set-ShowSetting $settings 'RangeType' 1           # ppShowAll
+      Set-ShowSetting $settings 'StartingSlide' 1
+      Set-ShowSetting $settings 'EndingSlide' $presentation.Slides.Count
+      Set-ShowSetting $settings 'AdvanceMode' 1         # ppSlideShowManualAdvance
       $show = $settings.Run()
       try {
         # 范围属性被跳过时放映会从第 1 页开始，兜底跳到目标页。
@@ -144,14 +220,18 @@ try {
       } catch { }
     } else {
       $show.View.GotoSlide($Page, -1)
-      $show.Activate()
     }
+    Show-PresentationWindow $show
+  } elseif ($Action -eq 'stop') {
+    if ($show) { try { $show.View.Exit() } catch { }; $show = $null }
+    # 只有明确结束/退出应用才关文稿，不能在每个环节切换时 Close。
+    if ($presentation) { try { $presentation.Close() } catch { }; $presentation = $null }
   } elseif ($show) {
     switch ($Action) {
       'goto' {
         $Page = [Math]::Max(1, [Math]::Min($Page, $show.Presentation.Slides.Count))
         $show.View.GotoSlide($Page, -1)
-        $show.Activate()
+        Show-PresentationWindow $show
       }
       'next' {
         $advanced = $false
@@ -176,13 +256,10 @@ try {
         } catch { }
         if (-not $moved) { $show.View.Previous() }
       }
-      'stop' {
-        # 放映可能已经结束（现场有人按了 Esc），而 PowerPoint 会在最后一个演示文稿
-        # 关闭后自退出——此时 COM 代理失效，任何调用都会抛 COMException。
-        # 停放映是「尽力而为」，目标状态就是「没有放映」，不该报错。
-        try { $show.View.Exit() } catch { }
-        $show = $null
-        if ($presentation) { try { $presentation.Close() } catch { }; $presentation = $null }
+      'pause' {
+        # 不 Exit、不 Close、不最小化：让抽奖大屏在前，PPT 放映暂停留在后台。
+        try { $show.View.State = 2 } catch { } # ppSlideShowPaused
+        [LuckyNight.PresentationWindow]::Present((Get-ShowHandle $show), $false)
       }
     }
   }
@@ -194,7 +271,7 @@ try {
       @{ running = $false; slide = 0; count = 0 } | ConvertTo-Json -Compress
     }
   } else {
-    @{ running = $false; slide = 0; count = 0 } | ConvertTo-Json -Compress
+    @{ running = $false; loaded = [bool]$presentation; slide = 0; count = 0 } | ConvertTo-Json -Compress
   }
 
   Write-ControlLog @{

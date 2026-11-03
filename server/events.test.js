@@ -13,7 +13,7 @@ test('clearing records emits an SSE reset event', { timeout: 10000 }, async () =
 
   try {
     process.chdir(temporaryDirectory)
-    const { handleApi } = await import('./api.js')
+    const { handleApi, setPresentationFocusHandler } = await import('./api.js')
     server = http.createServer((req, res) => { void handleApi(req, res) })
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
     const base = `http://127.0.0.1:${server.address().port}`
@@ -54,6 +54,30 @@ test('clearing records emits an SSE reset event', { timeout: 10000 }, async () =
     })
     assert.equal((await control({ action: 'delete', assetId: 'missing.pptx' })).status, 400)
     assert.equal((await control({ action: 'start', assetId: 'missing.pptx' })).status, 404)
+    const targets = []
+    setPresentationFocusHandler((target) => targets.push(target))
+    const display = (target) => fetch(`${base}/api/display-target`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target }),
+    })
+    assert.equal((await display('slides')).status, 200)
+    assert.equal((await display('stage')).status, 200)
+    assert.equal((await display('invalid')).status, 400)
+    assert.deepEqual(targets, ['slides', 'stage'])
+    const before = await (await fetch(`${base}/api/state`)).json()
+    const setFlow = (flow) => fetch(`${base}/api/state`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings: { flow } }),
+    })
+    await setFlow({ activeStepId: 'ppt', slideIndex: 0, steps: [{ id: 'ppt', kind: 'slides', title: 'PPT', slideAssetIds: ['1.png'] }] })
+    await display('stage')
+    const lotteryDisplay = await (await fetch(`${base}/api/state`)).json()
+    assert.equal(lotteryDisplay.settings.flow.activeStepId, null)
+    assert.equal(lotteryDisplay.settings.flow.steps.length, 1)
+    assert.equal(lotteryDisplay.settings.batch, before.settings.batch)
+    await setFlow({ activeStepId: 'lottery', slideIndex: 0, steps: [{ id: 'lottery', kind: 'lottery', title: 'Draw', slideAssetIds: [] }] })
+    await display('stage')
+    const plannedDraw = await (await fetch(`${base}/api/state`)).json()
+    assert.equal(plannedDraw.settings.flow.activeStepId, 'lottery')
+    setPresentationFocusHandler(null)
     controller.abort()
   } finally {
     stream?.abort()
