@@ -5,11 +5,20 @@ import { useStorage } from '../lib/persist'
 import { removeAsset, saveAsset } from '../lib/assets'
 import { controlPresentation, setDisplayTarget, uploadPresentation } from '../lib/api'
 import { uid } from '../lib/random'
-import { nativeDeckOf, nativePageOf, reorderSelection, sourcePagesOf, startIndexOf } from '../lib/flow'
+import {
+  canMergeWithNextSlideStep,
+  insertStepInSlideStep,
+  mergeAdjacentSlideSteps,
+  nativeDeckOf,
+  nativePageOf,
+  reorderSelection,
+  sourcePagesOf,
+  startIndexOf,
+} from '../lib/flow'
 import { useFlowController } from '../hooks/useFlowController'
 import { toast, toastError } from '../components/Toast'
 import { Section } from './ui'
-import { FlowPageEditor } from './FlowPageEditor'
+import { FlowPageEditor, type InsertFlowDraft } from './FlowPageEditor'
 import type { FlowSlidePage, FlowStep } from '../store/types'
 
 function pptxPages(assetIds: string[], pptxAssetId: string | null): FlowSlidePage[] {
@@ -68,6 +77,7 @@ export function FlowSection() {
   const imageInput = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [openPages, setOpenPages] = useState<string | null>(null)
+  const [insertTargetStepId, setInsertTargetStepId] = useState<string | null>(null)
   const [showReuse, setShowReuse] = useState(false)
   const [reuseDeckId, setReuseDeckId] = useState('')
   const [reuseMode, setReuseMode] = useState<'single' | 'range'>('single')
@@ -174,14 +184,72 @@ export function FlowSection() {
       const { slideAssetIds, pptxAssetId } = await uploadPresentation(file)
       const pages = pptxPages(slideAssetIds, pptxAssetId)
       const name = file.name.replace(/\.pptx$/i, '')
-      append(newStep('slides', name, slideAssetIds, null, pptxAssetId, pages))
+      const step = newStep('slides', name, slideAssetIds, null, pptxAssetId, pages)
+      append(step)
       addDeck(name, pptxAssetId, pages)
-      toast(`已导入 ${slideAssetIds.length} 页幻灯片`)
+      setOpenPages(step.id)
+      setInsertTargetStepId(null)
+      toast(`已导入完整 PPT（${slideAssetIds.length} 页），可点击任意页插入抽奖或幕间流程`)
     } catch (error) {
       toastError(error instanceof Error ? error.message : 'PPTX 导入失败')
     } finally {
       setBusy(false)
     }
+  }
+
+  /** 在指定 PPT 环节的任意页处插入流程：位于中间页时自动拆分为前后两段 PPT */
+  const handleInsertFlowInStep = async (targetStepId: string, splitAtSelectedIndex: number, draft: InsertFlowDraft) => {
+    let inserted: FlowStep
+    if (draft.kind === 'pptx') {
+      if (storageMode !== 'json') {
+        toastError('PPTX 导入需要使用带本地服务的 Windows 应用；当前模式可导入幻灯片图片')
+        return
+      }
+      setBusy(true)
+      try {
+        const { slideAssetIds, pptxAssetId } = await uploadPresentation(draft.file)
+        const pages = pptxPages(slideAssetIds, pptxAssetId)
+        const name = draft.file.name.replace(/\.pptx$/i, '')
+        inserted = newStep('slides', name, slideAssetIds, null, pptxAssetId, pages)
+        addDeck(name, pptxAssetId, pages)
+      } catch (error) {
+        toastError(error instanceof Error ? error.message : 'PPTX 导入失败')
+        return
+      } finally {
+        setBusy(false)
+      }
+    } else if (draft.kind === 'lottery') {
+      inserted = newStep('lottery', draft.title, [], draft.prizeId)
+    } else if (draft.kind === 'interlude') {
+      inserted = newStep('interlude', draft.title)
+    } else {
+      inserted = newStep('slides', draft.title, [], null, null, [])
+    }
+
+    const current = useStore.getState().flow
+    const target = current.steps.find((item) => item.id === targetStepId)
+    const didSplit = !!target && target.kind === 'slides' && splitAtSelectedIndex > 0 && splitAtSelectedIndex < target.slideAssetIds.length
+    const { flow: nextFlow, focusStepId } = insertStepInSlideStep(current, targetStepId, splitAtSelectedIndex, inserted, uid)
+    setFlow(nextFlow)
+    setOpenPages(focusStepId)
+    setInsertTargetStepId(null)
+    toast(
+      didSplit
+        ? `已在第 ${splitAtSelectedIndex} 页后插入「${inserted.title}」，原 PPT 已自动拆分为两段`
+        : `已插入「${inserted.title}」`,
+    )
+  }
+
+  const handleMergeNext = (index: number) => {
+    const current = useStore.getState().flow
+    const merged = mergeAdjacentSlideSteps(current, index)
+    if (merged === current) return
+    setFlow(merged)
+    const mergedStep = merged.steps[index]
+    if (mergedStep && openPages === current.steps[index + 1]?.id) {
+      setOpenPages(mergedStep.id)
+    }
+    toast('已合并相邻的两段同源 PPT')
   }
 
   /** 第二轮想用同一份 PPT 的另外几页：往已有环节里追加，不再新建环节 */
@@ -251,19 +319,17 @@ export function FlowSection() {
   const flowEditor = (
       <Section title="现场流程" sub="RUN OF SHOW">
         <p className="flow-help">
-          按顺序放入 PPT、抽奖和幕间页。PPTX 默认使用本机 PowerPoint 原生放映，保留原文件动画和转场；
-          大屏窗口会在放映后返回抽奖画面。投影屏幕请先在 PowerPoint 的“幻灯片放映”设置中选好。
-          同一份 PPT 只打开一次，切换环节直接跳到对应页；抽奖时暂时收起放映，返回 PPT 时复用原窗口。
-          抽奖大屏只显示抽奖，PPT 在 PowerPoint 中独立放映；切换环节会自动切换前后台。
-          无需逐页排流程时，可在下方播控台直接选 PPT 和页码播放。
-          每个 PPT 环节点「选页」可只留要用的那几页，使用播控台翻页到边界时进入相邻环节。
-          需要逐页排流程时，点「复用已导入 PPT」：每次加入一页，页码自动递增，中间可随时插入抽奖环节。
+          直接点击「＋ 导入完整 PPT 流程」导入整份年会文稿，再在任意幻灯片缩略图上点「＋ 此页后插流程」，
+          即可自动把 PPT 拆成前后两段并插入抽奖、幕间或另一份 PPT。
+          PPTX 默认使用本机 PowerPoint 原生放映，保留原文件动画和转场；同一份 PPT 拆分后的所有段落仍共用同一个放映窗口，
+          翻到前段末页自动切入中间抽奖，抽完奖无缝续播后段下一页。
+          投影屏幕请先在 PowerPoint 的“幻灯片放映”设置中选好；无需排流程时，也可在上方播控台直接选页播放。
         </p>
         <div className="flow-toolbar">
           <input ref={pptInput} type="file" accept=".pptx" hidden onChange={(e) => { void handlePptx(e.target.files?.[0]); e.target.value = '' }} />
           <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden onChange={(e) => { void handleImages(Array.from(e.target.files ?? [])); e.target.value = '' }} />
           <button type="button" className="btn btn-primary" disabled={busy} onClick={() => pptInput.current?.click()}>
-            {busy ? '导入中…' : '＋ 导入 PPTX'}
+            {busy ? '导入中…' : '＋ 导入完整 PPT 流程'}
           </button>
           <button type="button" className="btn btn-outline" disabled={busy} onClick={() => imageInput.current?.click()}>
             ＋ 导入幻灯片图片
@@ -333,8 +399,39 @@ export function FlowSection() {
                     onChange={(e) => patchStep(step.id, { title: e.target.value })}
                   />
                   {step.kind === 'slides' && (
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpenPages(openPages === step.id ? null : step.id)}>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        const nextOpen = openPages === step.id ? null : step.id
+                        setOpenPages(nextOpen)
+                        if (nextOpen !== step.id) setInsertTargetStepId(null)
+                      }}
+                    >
                       选页 {step.slideAssetIds.length}/{sourcePagesOf(step).length}
+                    </button>
+                  )}
+                  {step.kind === 'slides' && (
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      disabled={busy}
+                      onClick={() => {
+                        setOpenPages(step.id)
+                        setInsertTargetStepId(step.id)
+                      }}
+                    >
+                      ＋ 插流程
+                    </button>
+                  )}
+                  {canMergeWithNextSlideStep(flow.steps, index) && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      title="与下一段同源 PPT 合并为一个连续环节"
+                      onClick={() => handleMergeNext(index)}
+                    >
+                      合并下段
                     </button>
                   )}
                   {step.kind === 'slides' && (
@@ -402,10 +499,14 @@ export function FlowSection() {
                   <FlowPageEditor
                     step={step}
                     decks={flow.decks ?? []}
+                    prizes={prizes}
+                    busy={busy}
+                    initialInsertOpen={insertTargetStepId === step.id}
                     onPatch={(patch) => patchStepState(step.id, patch)}
+                    onInsertFlow={(pos, draft) => handleInsertFlowInStep(step.id, pos, draft)}
                     onImportPptx={(file) => void handleAppendPptx(step.id, file)}
                     onImportImages={(files) => void handleAppendImages(step.id, files)}
-                    onClose={() => setOpenPages(null)}
+                    onClose={() => { setOpenPages(null); setInsertTargetStepId(null) }}
                   />
                 )}
               </li>
