@@ -166,9 +166,19 @@ function writeLocal() {
  * 放在 createRoot().render() 之前 await，可以避免先闪一下演示数据再被覆盖。
  */
 export async function hydrate(): Promise<StorageMode> {
-  const hasApi = await api.detectApi()
+  const urlToken = api.extractUrlToken()
+  if (urlToken) {
+    await api.authenticateRemote(urlToken)
+  }
+
+  const health = await api.fetchHealth()
+  const hasApi = health?.storage === 'json'
 
   if (hasApi) {
+    if (health?.authorized === false) {
+      useStorage.getState().patch({ mode: 'json' })
+      return 'json'
+    }
     const remote = await api.fetchState()
     if (remote) {
       applyRemote({
@@ -228,9 +238,20 @@ export async function reloadFromSource(): Promise<void> {
 /* ---------------- 同机多窗口即时通知 ---------------- */
 
 let dataChannel: BroadcastChannel | null = null
+let activeFlush: (() => Promise<void>) | null = null
 
-function notifyPeers() {
+function notifyPeers(rev?: number) {
   dataChannel?.postMessage({ t: 'invalidate', from: CLIENT_ID })
+  if (useStorage.getState().mode === 'json') {
+    void api.postLiveMessage({ t: 'dataInvalidate', from: CLIENT_ID, rev })
+  }
+}
+
+/** 立即把尚未防抖落盘的改动推送到服务端，供手机切奖/改人数即时生效 */
+export async function flushPersistenceNow(): Promise<void> {
+  if (!activeFlush) return
+  chain = chain.then(activeFlush)
+  await chain
 }
 
 /**
@@ -252,6 +273,11 @@ export function startPersistence(): () => void {
     }
   }
 
+  const onRemoteInvalidate = () => {
+    if (!disposed) void reloadFromSource()
+  }
+  window.addEventListener('lucky-night:data-invalidate', onRemoteInvalidate)
+
   const flush = async () => {
     if (disposed) return
 
@@ -262,11 +288,13 @@ export function startPersistence(): () => void {
     // 先把基线推到最新，避免提交期间产生的变更丢失
     refs = cur
 
+    let savedRev: number | undefined
     if (useStorage.getState().mode === 'json') {
       useStorage.getState().patch({ saving: true })
       const res = await api.patchState(patch)
       if (res) {
         lastRev = res.rev
+        savedRev = res.rev
         useStorage.getState().patch({ saving: false, lastSavedAt: Date.now(), error: null })
       } else {
         useStorage.getState().patch({ saving: false, error: '写入 JSON 文件失败，请检查本地服务是否在运行' })
@@ -275,8 +303,10 @@ export function startPersistence(): () => void {
       writeLocal()
     }
 
-    notifyPeers()
+    notifyPeers(savedRev)
   }
+
+  activeFlush = flush
 
   const unsubscribe = useStore.subscribe(() => {
     if (applyingRemote || disposed) return
@@ -307,8 +337,10 @@ export function startPersistence(): () => void {
 
   return () => {
     disposed = true
+    if (activeFlush === flush) activeFlush = null
     if (saveTimer) clearTimeout(saveTimer)
     if (pollTimer) clearInterval(pollTimer)
+    window.removeEventListener('lucky-night:data-invalidate', onRemoteInvalidate)
     unsubscribe()
     dataChannel?.close()
     dataChannel = null

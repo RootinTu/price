@@ -4,73 +4,13 @@ import { CLIENT_ID, useStore, drawPool, prizeLimit } from './useStore'
 import { playSfx } from '../lib/audio'
 import { uid } from '../lib/random'
 import { sampleWithDeptCoverage } from '../lib/draw'
-
-/* ------------------------------------------------------------------ */
-/* 传输层：优先 BroadcastChannel，老浏览器退回 storage 事件              */
-/* ------------------------------------------------------------------ */
-
-type Transport = {
-  post: (msg: unknown) => void
-  onMessage: (cb: (msg: LiveMsg) => void) => () => void
-  close: () => void
-}
-
-function createTransport(channelName: string): Transport {
-  if (typeof BroadcastChannel !== 'undefined') {
-    const bc = new BroadcastChannel(channelName)
-    return {
-      post: (msg) => {
-        try {
-          bc.postMessage(msg)
-        } catch {
-          /* 通道被关闭时忽略 */
-        }
-      },
-      onMessage: (cb) => {
-        const handler = (e: MessageEvent) => cb(e.data as LiveMsg)
-        bc.addEventListener('message', handler)
-        return () => bc.removeEventListener('message', handler)
-      },
-      close: () => bc.close(),
-    }
-  }
-
-  // 退路：用 localStorage 的 storage 事件在标签页之间传话
-  const key = `__${channelName}__bus`
-  const listeners = new Set<(msg: LiveMsg) => void>()
-  const storageHandler = (e: StorageEvent) => {
-    if (e.key !== key || !e.newValue) return
-    try {
-      const parsed = JSON.parse(e.newValue) as { m: LiveMsg }
-      listeners.forEach((cb) => cb(parsed.m))
-    } catch {
-      /* 忽略坏消息 */
-    }
-  }
-  window.addEventListener('storage', storageHandler)
-  return {
-    post: (msg) => {
-      try {
-        localStorage.setItem(key, JSON.stringify({ m: msg, nonce: Math.random() }))
-      } catch {
-        /* 忽略 */
-      }
-    },
-    onMessage: (cb) => {
-      listeners.add(cb)
-      return () => {
-        listeners.delete(cb)
-      }
-    },
-    close: () => window.removeEventListener('storage', storageHandler),
-  }
-}
+import { createLiveTransport, type LiveTransport } from './liveTransport'
 
 /* ------------------------------------------------------------------ */
 /* 消息协议                                                            */
 /* ------------------------------------------------------------------ */
 
-export type Role = 'stage' | 'admin'
+export type Role = 'stage' | 'admin' | 'remote'
 
 export type CmdKind =
   | { kind: 'fullscreen' }
@@ -97,6 +37,7 @@ export type LiveMsg =
   | { t: 'phase'; from: string; intent: PhaseIntent; snapshot: LiveSnapshot }
   | { t: 'stopRequest'; from: string; seq: number }
   | { t: 'cmd'; from: string; seq: number; cmd: CmdKind }
+  | { t: 'dataInvalidate'; from: string; rev?: number }
 
 export type LiveSnapshot = {
   phase: Phase
@@ -157,7 +98,7 @@ type LiveStore = {
 }
 
 export const useLive = create<LiveStore>((set, get) => {
-  let transport: Transport | null = null
+  let transport: LiveTransport<LiveMsg> | null = null
   let liveUnsub: (() => void) | null = null
   let heartbeat: ReturnType<typeof setInterval> | null = null
   let peerSweep: ReturnType<typeof setInterval> | null = null
@@ -275,7 +216,11 @@ export const useLive = create<LiveStore>((set, get) => {
     const roundIndex = new Set(useStore.getState().records.map((r) => r.round)).size
 
     const { audio, draw } = useStore.getState()
-    if (draw.soundOnDraw && audio.sfxEnabled) playSfx(audio.winSfx, audio.sfxVolume)
+    const role = get().role
+    const stageOnline = [...peerMap.values()].some((p) => p.role === 'stage')
+    if (draw.soundOnDraw && audio.sfxEnabled && (role === 'stage' || (role === 'admin' && !stageOnline))) {
+      playSfx(audio.winSfx, audio.sfxVolume)
+    }
 
     publish({ phase: 'done', winners, roundId, roundIndex, ownerId: CLIENT_ID })
   }
@@ -317,10 +262,21 @@ export const useLive = create<LiveStore>((set, get) => {
         break
 
       case 'phase': {
+        const prev = get().snapshot
         if (!accepts(msg.snapshot, msg.intent)) return
         // 对齐逻辑时钟：保证本地此后发出的状态一定比刚收到的这份更新
         clock = Math.max(clock, msg.snapshot.clock)
         set({ snapshot: msg.snapshot })
+        if (
+          get().role === 'stage' &&
+          msg.intent === 'commit' &&
+          msg.snapshot.phase === 'done' &&
+          msg.snapshot.roundId &&
+          msg.snapshot.roundId !== prev.roundId
+        ) {
+          const { audio, draw } = useStore.getState()
+          if (draw.soundOnDraw && audio.sfxEnabled) playSfx(audio.winSfx, audio.sfxVolume)
+        }
         if (msg.snapshot.phase !== 'rolling') clearFallback()
         if (msg.snapshot.phase !== 'rolling') clearAutoStop()
         break
@@ -335,6 +291,10 @@ export const useLive = create<LiveStore>((set, get) => {
         set({ lastCmd: msg.cmd })
         if (get().role === 'stage') applyRemoteCmd(msg.cmd)
         break
+
+      case 'dataInvalidate':
+        window.dispatchEvent(new CustomEvent('lucky-night:data-invalidate'))
+        break
     }
   }
 
@@ -348,7 +308,7 @@ export const useLive = create<LiveStore>((set, get) => {
 
     init: (role) => {
       if (liveUnsub) return () => {}
-      transport = createTransport(CHANNEL)
+      transport = createLiveTransport<LiveMsg>(CHANNEL, CLIENT_ID)
       set({ role })
 
       liveUnsub = transport.onMessage(handleMessage)

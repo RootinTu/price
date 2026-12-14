@@ -206,7 +206,16 @@ export function ConsoleSection() {
         </p>
       </Section>
 
-      <Section title="远程控制大屏" sub="REMOTE" actions={<Link className="btn btn-ghost btn-sm" to="/stage" target="_blank" rel="noreferrer">打开大屏 ↗</Link>}>
+      <Section
+        title="远程控制大屏"
+        sub="REMOTE"
+        actions={
+          <>
+            <Link className="btn btn-ghost btn-sm" to="/admin/remote">◉ 手机扫码遥控</Link>
+            <Link className="btn btn-ghost btn-sm" to="/stage" target="_blank" rel="noreferrer">打开大屏 ↗</Link>
+          </>
+        }
+      >
         <div className="row" style={{ marginBottom: 14 }}>
           <button
             type="button"

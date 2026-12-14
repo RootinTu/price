@@ -7,11 +7,13 @@ import LandingPage from './routes/LandingPage'
 import StagePage from './routes/StagePage'
 import PresentationPage from './routes/PresentationPage'
 import AdminPage from './routes/AdminPage'
+import RemotePage from './routes/RemotePage'
 
 import './styles/base.css'
 import './styles/stage.css'
 import './styles/admin.css'
 import './styles/landing.css'
+import './styles/remote.css'
 
 export default function App() {
   // 挂载持久化：本地变更写回 JSON 文件，并与其他窗口 / 其他机器保持同步
@@ -32,6 +34,7 @@ export default function App() {
         <Route path="/" element={<LandingPage />} />
         <Route path="/stage" element={<StagePage />} />
         <Route path="/presentation" element={<PresentationPage />} />
+        <Route path="/remote" element={<RemotePage />} />
         <Route path="/admin" element={<Navigate to="/admin/overview" replace />} />
         <Route path="/admin/:section" element={<AdminPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

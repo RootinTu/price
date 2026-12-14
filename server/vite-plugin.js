@@ -6,6 +6,7 @@
 
 import { handleApi } from './api.js'
 import { ensureData, clearActiveFlowCue } from './store.js'
+import { setServerBinding } from './remote.js'
 
 export function lotteryApiPlugin() {
   return {
@@ -13,6 +14,12 @@ export function lotteryApiPlugin() {
     configureServer(server) {
       ensureData()
       clearActiveFlowCue()
+      server.httpServer?.once('listening', () => {
+        const addr = server.httpServer?.address()
+        if (addr && typeof addr === 'object') {
+          setServerBinding({ host: server.config.server.host ? '0.0.0.0' : addr.address, port: addr.port })
+        }
+      })
       // 直接 use 会排在 Vite 内部中间件之前，/api 不会被 SPA fallback 吃掉
       server.middlewares.use((req, res, next) => {
         if (!req.url || !req.url.startsWith('/api/')) return next()

@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { useStore } from '../store/useStore'
 import { activeFlowStep } from '../lib/flow'
 import { reloadFromSource, useStorage } from '../lib/persist'
+import { eventsUrl } from '../lib/api'
 import { useAssetUrl } from '../hooks/useAssetUrl'
 
 /** 图片幻灯片和幕间使用独立放映窗口，抽奖大屏始终只显示抽奖。 */
@@ -13,7 +14,7 @@ export default function PresentationPage() {
 
   useEffect(() => {
     if (mode !== 'json' || typeof EventSource === 'undefined') return
-    const source = new EventSource('/api/events')
+    const source = new EventSource(eventsUrl())
     const onFlow = () => { void reloadFromSource() }
     source.addEventListener('flow-changed', onFlow)
     return () => { source.removeEventListener('flow-changed', onFlow); source.close() }

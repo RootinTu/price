@@ -7,7 +7,7 @@ import { useAssetUrl } from '../hooks/useAssetUrl'
 import { useBgm } from '../hooks/useBgm'
 import { reloadFromSource, useStorage } from '../lib/persist'
 import { activeFlowStep } from '../lib/flow'
-import { setDisplayTarget } from '../lib/api'
+import { eventsUrl, setDisplayTarget } from '../lib/api'
 import { backgroundStyle } from '../lib/theme'
 import { playSfx, unlockAudio } from '../lib/audio'
 import { sample } from '../lib/random'
@@ -68,7 +68,7 @@ export default function StagePage() {
   // 同机清空由会话广播即时送达；跨设备由 SSE 通知，轮询数据变化作为断线兜底。
   useEffect(() => {
     if (storageMode !== 'json' || typeof EventSource === 'undefined') return
-    const source = new EventSource('/api/events')
+    const source = new EventSource(eventsUrl())
     const onClear = () => resetLive()
     const onFlow = () => { void reloadFromSource() }
     source.addEventListener('records-cleared', onClear)

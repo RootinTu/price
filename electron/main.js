@@ -48,6 +48,7 @@ function createWindow(route = '/#/stage', options = {}) {
       const hash = new URL(url).hash || '#/stage'
       if (hash.startsWith('#/admin')) displayWindows.openAdmin()
       else if (hash.startsWith('#/presentation')) displayWindows.openSlides()
+      else if (hash.startsWith('#/remote')) void shell.openExternal(url)
       else displayWindows.openStage()
     } else {
       void shell.openExternal(url)
@@ -106,6 +107,23 @@ function installMenu() {
   Menu.setApplicationMenu(menu)
 }
 
+async function startEmbeddedServer(startServer) {
+  const candidates = [
+    { port: 5273, host: '0.0.0.0' },
+    { port: 0, host: '0.0.0.0' },
+    { port: 0, host: '127.0.0.1' },
+  ]
+  let lastError = null
+  for (const options of candidates) {
+    try {
+      return await startServer(options)
+    } catch (error) {
+      lastError = error
+    }
+  }
+  throw lastError
+}
+
 async function boot() {
   process.env.LUCKY_NIGHT_DATA_DIR = path.join(app.getPath('userData'), 'data')
   const { startServer } = await import('../server/index.js')
@@ -114,7 +132,7 @@ async function boot() {
   setPresentationFocusHandler((target) => {
     if (!quitting) displayWindows.setPresentationTarget(target)
   })
-  const started = await startServer({ port: 0, host: '127.0.0.1' })
+  const started = await startEmbeddedServer(startServer)
   server = started.server
   baseUrl = `http://127.0.0.1:${started.port}`
 

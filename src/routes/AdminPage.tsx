@@ -13,6 +13,7 @@ import { AppearanceSection } from '../admin/AppearanceSection'
 import { AudioSection } from '../admin/AudioSection'
 import { RecordsSection } from '../admin/RecordsSection'
 import { FlowSection } from '../admin/FlowSection'
+import { RemoteSection } from '../admin/RemoteSection'
 
 type NavItem = {
   key: string
@@ -25,6 +26,7 @@ const NAV: NavItem[] = [
   { key: 'overview', icon: '◈', label: '概览', desc: '活动整体进度与快速入口' },
   { key: 'console', icon: '▶', label: '抽奖控制台', desc: '远程控制大屏抽奖、切换奖项与试听音效' },
   { key: 'flow', icon: '▦', label: '流程编排', desc: '导入 PPT、安排环节并手动控制大屏' },
+  { key: 'remote', icon: '◉', label: '手机遥控', desc: '手机扫码连接，远程控制流程、PPT 与抽奖' },
   { key: 'people', icon: '▤', label: '名单管理', desc: '导入、检索与维护参与抽奖的人员名单' },
   { key: 'prizes', icon: '♔', label: '奖项设置', desc: '奖项名称、奖品数量、最大抽出量与每轮人数上限' },
   { key: 'draw', icon: '⚙', label: '抽奖规则', desc: '滚动速度、自动停止、重复中奖与特效开关' },
@@ -62,10 +64,13 @@ export default function AdminPage() {
     if (section && !NAV.some((n) => n.key === section)) navigate(`/admin/${DEFAULT_SECTION}`, { replace: true })
   }, [section, navigate])
 
+  const remoteCount = peers.filter((p) => p.role === 'remote').length
+
   const counts: Record<string, number> = {
     people: people.length,
     prizes: prizes.length,
     records: records.length,
+    ...(remoteCount > 0 ? { remote: remoteCount } : {}),
   }
 
   const stageOnline = peers.some((p) => p.role === 'stage')
@@ -76,6 +81,8 @@ export default function AdminPage() {
         return <ConsoleSection />
       case 'flow':
         return <FlowSection />
+      case 'remote':
+        return <RemoteSection />
       case 'people':
         return <PeopleSection />
       case 'prizes':
@@ -125,6 +132,12 @@ export default function AdminPage() {
             大屏{stageOnline ? '已连接' : '未连接'}
             {phase !== 'idle' && <span style={{ color: 'var(--gold)' }}>· 抽奖中</span>}
           </div>
+          {remoteCount > 0 && (
+            <div className="live-line">
+              <i className="link-dot online" />
+              手机遥控 {remoteCount} 台在线
+            </div>
+          )}
           <div className="live-line">
             <i className={`link-dot${saveError ? '' : ' online'}`} />
             {saveError ? (
@@ -150,6 +163,13 @@ export default function AdminPage() {
             <p>{active.desc}</p>
           </div>
           <div className="row">
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={() => navigate('/admin/remote')}
+            >
+              ◉ 手机遥控
+            </button>
             <Link className="btn btn-outline" to="/stage" target="_blank" rel="noreferrer">
               ⛶ 打开大屏
             </Link>

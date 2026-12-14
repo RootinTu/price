@@ -31,6 +31,7 @@ export default function LandingPage() {
           <div className="landing-urls">
             <span>大屏 <code>{origin}#/stage</code></span>
             <span>后台 <code>{origin}#/admin</code></span>
+            <span>遥控 <code>{origin}#/remote</code></span>
           </div>
         </div>
       </div>

@@ -139,6 +139,9 @@ export function OverviewSection({ go }: { go: (key: string) => void }) {
           <button type="button" className="btn btn-outline" onClick={() => go('records')}>
             ✓ 中奖记录
           </button>
+          <button type="button" className="btn btn-outline" onClick={() => go('remote')}>
+            ◉ 手机扫码遥控
+          </button>
           <Link className="btn btn-primary" to="/stage" target="_blank" rel="noreferrer">
             ⛶ 打开大屏
           </Link>

@@ -1,4 +1,17 @@
 import type { LotteryData, Person, Prize, WinRecord } from '../store/types'
+import { authHeaders, getStoredRemoteToken } from './remoteAuth'
+
+export {
+  authenticateRemote,
+  eventsUrl,
+  extractUrlToken,
+  fetchRemoteInfo,
+  getStoredRemoteToken,
+  setStoredRemoteToken,
+  updateRemoteConfig,
+  type RemoteAddress,
+  type RemoteInfo,
+} from './remoteAuth'
 
 /**
  * 后端 API 封装
@@ -22,32 +35,58 @@ export type UploadedAsset = {
   mimeType: string
 }
 
+export type HealthInfo = {
+  ok: boolean
+  storage?: string
+  dataDir?: string
+  build?: string
+  isLocal?: boolean
+  authorized?: boolean
+  remoteEnabled?: boolean
+}
+
 /** null = 还没探测过 */
 let apiReady: boolean | null = null
 
-export async function detectApi(force = false): Promise<boolean> {
-  if (apiReady !== null && !force) return apiReady
+export async function fetchHealth(): Promise<HealthInfo | null> {
   try {
-    const res = await fetch('/api/health', { cache: 'no-store' })
-    if (!res.ok) {
-      apiReady = false
-      return false
-    }
-    const data = (await res.json()) as { storage?: string }
+    const res = await fetch('/api/health', { cache: 'no-store', headers: authHeaders() })
+    if (!res.ok) return null
+    const data = (await res.json()) as HealthInfo
     apiReady = data?.storage === 'json'
+    return data
   } catch {
     apiReady = false
+    return null
   }
-  return apiReady
+}
+
+export async function detectApi(force = false): Promise<boolean> {
+  if (apiReady !== null && !force) return apiReady
+  const health = await fetchHealth()
+  return health?.storage === 'json'
 }
 
 export function isApiReady(): boolean {
   return apiReady === true
 }
 
+export async function postLiveMessage(msg: unknown): Promise<boolean> {
+  try {
+    const res = await fetch('/api/live', {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(msg),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
 export async function fetchState(): Promise<RemoteState | null> {
   try {
-    const res = await fetch('/api/state', { cache: 'no-store' })
+    const res = await fetch('/api/state', { cache: 'no-store', headers: authHeaders() })
     if (!res.ok) return null
     return (await res.json()) as RemoteState
   } catch {
@@ -59,7 +98,7 @@ export async function patchState(patch: RemoteState): Promise<{ rev: number; upd
   try {
     const res = await fetch('/api/state', {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(patch),
     })
     if (!res.ok) return null
@@ -74,7 +113,7 @@ export async function uploadAssetFile(file: File): Promise<UploadedAsset | null>
   try {
     const res = await fetch(`/api/assets?name=${encodeURIComponent(file.name)}`, {
       method: 'POST',
-      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      headers: authHeaders({ 'Content-Type': file.type || 'application/octet-stream' }),
       body: file,
     })
     if (!res.ok) return null
@@ -88,7 +127,7 @@ export async function uploadAssetFile(file: File): Promise<UploadedAsset | null>
 export async function uploadPresentation(file: File): Promise<{ slideAssetIds: string[]; pptxAssetId: string }> {
   const res = await fetch(`/api/presentations?name=${encodeURIComponent(file.name)}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.presentationml.presentation' },
+    headers: authHeaders({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }),
     body: file,
   })
   const result = await res.json() as { slideAssetIds?: string[]; pptxAssetId?: string; error?: string }
@@ -103,7 +142,9 @@ export type PresentationStatus = { running: boolean; slide: number; count: numbe
 
 export async function setDisplayTarget(target: 'stage' | 'slides'): Promise<void> {
   const res = await fetch('/api/display-target', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target }),
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ target }),
   })
   if (!res.ok) throw new Error('投屏窗口切换失败，请检查本地服务')
 }
@@ -111,7 +152,7 @@ export async function setDisplayTarget(target: 'stage' | 'slides'): Promise<void
 export async function controlPresentation(action: PresentationAction, assetId: string, page?: number, range?: { start: number; end: number }): Promise<PresentationStatus> {
   const res = await fetch('/api/presentation-control', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ action, assetId, page, rangeStart: range?.start, rangeEnd: range?.end }),
   })
   const result = await res.json() as PresentationStatus & { error?: string }
@@ -121,12 +162,14 @@ export async function controlPresentation(action: PresentationAction, assetId: s
 
 export async function deleteAssetFile(id: string): Promise<void> {
   try {
-    await fetch(`/api/assets/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    await fetch(`/api/assets/${encodeURIComponent(id)}`, { method: 'DELETE', headers: authHeaders() })
   } catch {
     /* 资源已不存在时忽略 */
   }
 }
 
 export function apiAssetUrl(id: string): string {
-  return `/api/assets/${encodeURIComponent(id)}`
+  const base = `/api/assets/${encodeURIComponent(id)}`
+  const token = getStoredRemoteToken()
+  return token ? `${base}?token=${encodeURIComponent(token)}` : base
 }
