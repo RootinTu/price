@@ -71,7 +71,7 @@ export function RemoteFlowTab({
         <div className="remote-now-title">{active ? active.title : '抽奖大屏'}</div>
         <div className="remote-now-sub">
           {active?.kind === 'slides'
-            ? `${active.nativePlayback ? `原 PPT 第 ${nativePageOf(active, flow.slideIndex)} 页 · ` : ''}${activeIndex < 0 ? '整份 PPT' : '本环节'} ${flow.slideIndex + 1} / ${active.slideAssetIds.length} 页${nativeRunning && nativeClick?.count ? ` · 动画 ${nativeClick.index}/${nativeClick.count}` : ''}`
+            ? `${active.nativePlayback ? `原 PPT 第 ${nativePageOf(active, flow.slideIndex)} 页` : ''}${active.slideAssetIds.length > 1 ? `${active.nativePlayback ? ' · ' : ''}${activeIndex < 0 ? '整份 PPT' : '本环节'} ${flow.slideIndex + 1} / ${active.slideAssetIds.length} 页` : (active.nativePlayback ? '' : '单页图片')}${nativeRunning && nativeClick?.count ? ` · 动画 ${nativeClick.index}/${nativeClick.count}` : ''}`
             : active?.kind === 'lottery'
               ? `抽奖环节 · ${prizes.find((p) => p.id === active.prizeId)?.name ?? prize.name}（剩余 ${remaining} 名）`
               : active?.kind === 'interlude'
@@ -85,7 +85,7 @@ export function RemoteFlowTab({
               <button
                 type="button"
                 className="remote-big-btn"
-                disabled={cueBusy || (!active.nativePlayback && flow.slideIndex <= 0)}
+                disabled={cueBusy || (!active.nativePlayback && flow.slideIndex <= 0 && activeIndex <= 0)}
                 onClick={() => void onTurnSlide(-1)}
               >
                 <span>← 上一动画 / 页</span>
@@ -102,24 +102,26 @@ export function RemoteFlowTab({
               </button>
             </div>
 
-            <div className="remote-select-row">
-              <span className="remote-now-label">{active.nativePlayback ? '跳到原 PPT' : '跳到页码'}</span>
-              <select
-                aria-label="跳到指定幻灯片页码"
-                value={flow.slideIndex + 1}
-                disabled={cueBusy}
-                onChange={(e) => {
-                  const page = Number(e.target.value)
-                  void onActivate(active.id, page - 1)
-                }}
-              >
-                {active.slideAssetIds.map((_, index) => (
-                  <option key={index} value={index + 1}>
-                    第 {active.nativePlayback ? nativePageOf(active, index) : index + 1} 页
-                  </option>
-                ))}
-              </select>
-            </div>
+            {active.slideAssetIds.length > 1 && (
+              <div className="remote-select-row">
+                <span className="remote-now-label">{active.nativePlayback ? '跳到原 PPT' : '跳到页码'}</span>
+                <select
+                  aria-label="跳到指定幻灯片页码"
+                  value={flow.slideIndex + 1}
+                  disabled={cueBusy}
+                  onChange={(e) => {
+                    const page = Number(e.target.value)
+                    void onActivate(active.id, page - 1)
+                  }}
+                >
+                  {active.slideAssetIds.map((_, index) => (
+                    <option key={index} value={index + 1}>
+                      第 {active.nativePlayback ? nativePageOf(active, index) : index + 1} 页
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </>
         )}
 
@@ -220,7 +222,9 @@ export function RemoteFlowTab({
                     <strong>{step.title}</strong>
                     <small>
                       {step.kind === 'slides'
-                        ? `共 ${step.slideAssetIds.length} 页`
+                        ? (step.slideAssetIds.length === 1 && step.pptxAssetId
+                          ? `原 PPT 第 ${nativePageOf(step, 0)} 页`
+                          : `共 ${step.slideAssetIds.length} 页`)
                         : step.kind === 'lottery'
                           ? prizeName
                           : '幕间过渡页'}

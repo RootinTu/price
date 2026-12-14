@@ -137,3 +137,65 @@ test('inserting at PPT start or end does not split the slide step, and adjacent 
   assert.equal(merged.slideIndex, 4)
   assert.equal(nativePageOf(merged.steps[0], merged.slideIndex), 5)
 })
+
+test('full PPT splits into single-slide steps sharing one pptxAssetId and supports inserting flows anywhere', async () => {
+  const {
+    buildSingleSlideSteps,
+    expandStepToSingleSlides,
+    insertStepsAt,
+    findAdjacentSameDeckStep,
+    nativeDeckOf,
+    nativePageOf,
+    adjacentFlowPosition,
+  } = await loadFlowLib()
+
+  const pages = Array.from({ length: 12 }, (_, idx) => ({
+    assetId: `s-${idx + 1}`,
+    pptxAssetId: 'shared-deck-1',
+    pptxPage: idx + 1,
+  }))
+  let seq = 0
+  const nextId = () => `step-${++seq}`
+
+  // 1. 导入完整 12 页 PPT → 切成 12 张单页步骤，且全部共享同一份 pptxAssetId
+  const singleSteps = buildSingleSlideSteps('年会流程测试', pages, 'shared-deck-1', nextId, true)
+  assert.equal(singleSteps.length, 12)
+  for (let i = 0; i < 12; i += 1) {
+    assert.equal(singleSteps[i].slideAssetIds.length, 1)
+    assert.equal(singleSteps[i].title, `年会流程测试 · 第 ${i + 1} 页`)
+    assert.equal(nativeDeckOf(singleSteps[i]), 'shared-deck-1')
+    assert.equal(nativePageOf(singleSteps[i], 0), i + 1)
+  }
+
+  // 2. 在第 5 页后插入「抽奖 · 三等奖」，在第 7 页后插入「抽奖 · 二等奖」
+  let flow = { steps: singleSteps, activeStepId: singleSteps[0].id, slideIndex: 0, decks: [] }
+  const lot3 = { id: 'lot-3', title: '抽奖 · 三等奖', kind: 'lottery', slideAssetIds: [], sourcePages: [], pptxAssetId: null, nativePlayback: false, startSlideIndex: 0, prizeId: 'p4' }
+  const lot2 = { id: 'lot-2', title: '抽奖 · 二等奖', kind: 'lottery', slideAssetIds: [], sourcePages: [], pptxAssetId: null, nativePlayback: false, startSlideIndex: 0, prizeId: 'p3' }
+  flow = insertStepsAt(flow, 5, [lot3])
+  flow = insertStepsAt(flow, 8, [lot2])
+  assert.equal(flow.steps.length, 14)
+  assert.equal(flow.steps[4].title, '年会流程测试 · 第 5 页')
+  assert.equal(flow.steps[5].id, 'lot-3')
+  assert.equal(flow.steps[6].title, '年会流程测试 · 第 6 页')
+  assert.equal(flow.steps[7].title, '年会流程测试 · 第 7 页')
+  assert.equal(flow.steps[8].id, 'lot-2')
+  assert.equal(flow.steps[9].title, '年会流程测试 · 第 8 页')
+
+  // 3. 翻页器同步：在 P1 时翻到 P4 同步到第 4 步，但不会越过中间的三等奖同步到 P6
+  const syncP4 = findAdjacentSameDeckStep(flow.steps, 0, 'shared-deck-1', 4)
+  assert.equal(syncP4?.step.title, '年会流程测试 · 第 4 页')
+  const blockedP6 = findAdjacentSameDeckStep(flow.steps, 0, 'shared-deck-1', 6)
+  assert.equal(blockedP6, null)
+
+  // 4. 翻页边界：P5 下一页进入三等奖，三等奖下一页进入 P6
+  assert.deepEqual(adjacentFlowPosition({ ...flow, activeStepId: flow.steps[4].id, slideIndex: 0 }, 1), { id: 'lot-3', slideIndex: 0 })
+  assert.deepEqual(adjacentFlowPosition({ ...flow, activeStepId: 'lot-3', slideIndex: 0 }, 1), { id: flow.steps[6].id, slideIndex: 0 })
+
+  // 5. 旧多页 PPT 环节一键拆成单页，并保留激活页
+  const multi = makeDeckStep(4, '旧环节', 'old-deck')
+  const expanded = expandStepToSingleSlides({ steps: [multi], activeStepId: multi.id, slideIndex: 2, decks: [] }, multi.id, nextId)
+  assert.equal(expanded.steps.length, 4)
+  assert.equal(expanded.activeStepId, expanded.steps[2].id)
+  assert.equal(expanded.slideIndex, 0)
+  assert.equal(nativePageOf(expanded.steps[2], 0), 3)
+})

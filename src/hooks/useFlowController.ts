@@ -7,6 +7,7 @@ import {
   activeFlowStep,
   adjacentFlowPosition,
   deckPlaybackId,
+  findAdjacentSameDeckStep,
   nativeDeckOf,
   nativePageOf,
   selectionIndexOfDeckPage,
@@ -124,13 +125,27 @@ export function useFlowController() {
           if (nextIndex < 0 || nextIndex >= step.slideAssetIds.length) {
             const next = activeIndex >= 0 ? flow.steps[activeIndex + delta] : null
             if (next) {
+              const targetSlideIndex = delta < 0 && next.kind === 'slides'
+                ? Math.max(0, next.slideAssetIds.length - 1)
+                : startIndexOf(next)
+              const nextDeck = next.kind === 'slides' && next.nativePlayback ? nativeDeckOf(next) : null
+              if (nextDeck && nextDeck === deck) {
+                // 相邻环节来自同一份 PPT：直接在已有放映窗口内跳到目标页，不重开文稿、不吞键且保留原生动画。
+                const targetPage = nativePageOf(next, targetSlideIndex)
+                status = await controlPresentation('goto', deck, targetPage)
+                activateFlowStep(next.id, targetSlideIndex)
+                await syncCue()
+                if (status.running) {
+                  setNativeRunning(true)
+                  setNativeClick({ index: status.clickIndex ?? 0, count: status.clickCount ?? 0 })
+                } else {
+                  setNativeRunning(false)
+                  setNativeClick(null)
+                }
+                return
+              }
               commandBusy.current = false
-              await activate(
-                next.id,
-                delta < 0 && next.kind === 'slides'
-                  ? Math.max(0, next.slideAssetIds.length - 1)
-                  : startIndexOf(next),
-              )
+              await activate(next.id, targetSlideIndex)
             } else if (delta > 0) {
               commandBusy.current = false
               await activate(null)
@@ -200,7 +215,13 @@ export function useFlowController() {
         if (status.running && status.slide > 0 && current.activeStepId === stepId) {
           const step = activeFlowStep(current)
           const index = step ? selectionIndexOfDeckPage(step, status.slide) : -1
-          if (index >= 0 && index !== current.slideIndex) activateFlowStep(stepId, index)
+          if (index >= 0 && index !== current.slideIndex) {
+            activateFlowStep(stepId, index)
+          } else if (index < 0 && step) {
+            const curStepIdx = current.steps.findIndex((item) => item.id === stepId)
+            const matched = findAdjacentSameDeckStep(current.steps, curStepIdx, deck, status.slide)
+            if (matched) activateFlowStep(matched.step.id, matched.slideIndex)
+          }
         }
       } catch {
         if (!cancelled) {

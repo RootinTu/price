@@ -235,6 +235,10 @@ try {
       }
       'next' {
         $advanced = $false
+        $beforeSlide = 0
+        $totalSlides = 0
+        try { $beforeSlide = [int]$show.View.Slide.SlideIndex } catch { }
+        try { $totalSlides = [int]$show.Presentation.Slides.Count } catch { }
         try {
           $clickIndex = [int]$show.View.GetClickIndex()
           $clickCount = [int]$show.View.GetClickCount()
@@ -243,10 +247,20 @@ try {
             $advanced = $true
           }
         } catch { }
-        if (-not $advanced) { $show.View.Next() }
+        if (-not $advanced) {
+          $show.View.Next()
+          # PowerPoint 16.0 在 GotoSlide 后首次 Next() 可能只更新 CurrentShowPosition 而不切页，兜底精准切到下一页。
+          $afterSlide = $beforeSlide
+          try { $afterSlide = [int]$show.View.Slide.SlideIndex } catch { }
+          if ($beforeSlide -gt 0 -and $afterSlide -eq $beforeSlide -and $beforeSlide -lt $totalSlides) {
+            $show.View.GotoSlide($beforeSlide + 1, -1)
+          }
+        }
       }
       'previous' {
         $moved = $false
+        $beforeSlide = 0
+        try { $beforeSlide = [int]$show.View.Slide.SlideIndex } catch { }
         try {
           $clickIndex = [int]$show.View.GetClickIndex()
           if ($clickIndex -gt 0) {
@@ -254,7 +268,14 @@ try {
             $moved = $true
           }
         } catch { }
-        if (-not $moved) { $show.View.Previous() }
+        if (-not $moved) {
+          $show.View.Previous()
+          $afterSlide = $beforeSlide
+          try { $afterSlide = [int]$show.View.Slide.SlideIndex } catch { }
+          if ($beforeSlide -gt 1 -and $afterSlide -eq $beforeSlide) {
+            $show.View.GotoSlide($beforeSlide - 1, -1)
+          }
+        }
       }
       'pause' {
         # 不 Exit、不 Close、不最小化：让抽奖大屏在前，PPT 放映暂停留在后台。

@@ -244,10 +244,106 @@ export function insertStepInSlideStep(
 
 /** 在任意流程条目之前或之后直接插入一个新环节 */
 export function insertStepAt(flow: EventFlow, index: number, insertedStep: FlowStep): EventFlow {
+  return insertStepsAt(flow, index, [insertedStep])
+}
+
+/** 在任意位置一次性插入一条或多条流程环节 */
+export function insertStepsAt(flow: EventFlow, index: number, insertedSteps: readonly FlowStep[]): EventFlow {
+  if (!insertedSteps.length) return flow
   const pos = Math.max(0, Math.min(flow.steps.length, Math.floor(index)))
   const steps = [...flow.steps]
-  steps.splice(pos, 0, insertedStep)
+  steps.splice(pos, 0, ...insertedSteps)
   return { ...flow, steps }
+}
+
+/**
+ * 把一份完整 PPT（或一组幻灯片）切成一张一张的独立流程步骤：
+ * 每张共享同一份源 `pptxAssetId` 与原始页码 `pptxPage`，
+ * 既可在任意两张之间直接插入抽奖/幕间，又保证 PowerPoint 原生放映只打开一次同一文稿。
+ */
+export function buildSingleSlideSteps(
+  title: string,
+  pages: readonly FlowSlidePage[],
+  pptxAssetId: string | null,
+  createId: () => string,
+  nativePlayback = !!pptxAssetId,
+): FlowStep[] {
+  const base = baseSlideTitle(title)
+  return pages.map((page, index) => {
+    const deckId = page.pptxAssetId ?? pptxAssetId
+    const pageNum = page.pptxPage ?? index + 1
+    return {
+      id: createId(),
+      kind: 'slides',
+      title: `${base} · 第 ${pageNum} 页`,
+      slideAssetIds: [page.assetId],
+      sourcePages: [page],
+      pptxAssetId: deckId,
+      nativePlayback: !!deckId && nativePlayback,
+      startSlideIndex: 0,
+      prizeId: null,
+    }
+  })
+}
+
+/** 把已有的多页 PPT 环节一键展开为一张一张的独立流程步骤，并保持大屏激活页不跳变 */
+export function expandStepToSingleSlides(
+  flow: EventFlow,
+  stepId: string,
+  createId: () => string,
+): EventFlow {
+  const index = flow.steps.findIndex((step) => step.id === stepId)
+  if (index < 0) return flow
+  const target = flow.steps[index]
+  if (target.kind !== 'slides' || target.slideAssetIds.length <= 1) return flow
+
+  const byId = new Map(sourcePagesOf(target).map((page) => [page.assetId, page]))
+  const selectedPages = target.slideAssetIds.map((assetId, pos) => (
+    byId.get(assetId) ?? { assetId, pptxAssetId: target.pptxAssetId ?? null, pptxPage: target.pptxAssetId ? pos + 1 : null }
+  ))
+  const expanded = buildSingleSlideSteps(
+    target.title,
+    selectedPages,
+    target.pptxAssetId ?? null,
+    createId,
+    target.nativePlayback !== false,
+  )
+  // 第 1 张沿用原环节 ID，减少不必要的 key 重挂
+  expanded[0] = { ...expanded[0], id: target.id }
+
+  const steps = [...flow.steps]
+  steps.splice(index, 1, ...expanded)
+
+  let activeStepId = flow.activeStepId
+  let slideIndex = flow.slideIndex
+  if (flow.activeStepId === target.id) {
+    const clamped = Math.max(0, Math.min(expanded.length - 1, flow.slideIndex))
+    activeStepId = expanded[clamped].id
+    slideIndex = 0
+  }
+  return { ...flow, steps, activeStepId, slideIndex }
+}
+
+/**
+ * PowerPoint 现场用翻页器直接翻页时，在紧邻连续的同源 PPT 环节内定位对应页，
+ * 自动同步当前高亮步骤，但不越过中间插入的抽奖/幕间环节。
+ */
+export function findAdjacentSameDeckStep(
+  steps: readonly FlowStep[],
+  activeIndex: number,
+  deckId: string,
+  deckPage: number,
+): { step: FlowStep; slideIndex: number } | null {
+  if (activeIndex < 0 || !deckId || !Number.isFinite(deckPage) || deckPage < 1) return null
+  for (const dir of [1, -1] as const) {
+    for (let i = activeIndex + dir; i >= 0 && i < steps.length; i += dir) {
+      const candidate = steps[i]
+      if (candidate.kind !== 'slides' || !candidate.nativePlayback || nativeDeckOf(candidate) !== deckId) break
+      const idx = selectionIndexOfDeckPage(candidate, deckPage)
+      if (idx >= 0) return { step: candidate, slideIndex: idx }
+    }
+  }
+  return null
 }
 
 /** 判断第 index 步与下一步是否来自同一份 PPT 且可无冲突合并 */
