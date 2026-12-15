@@ -10,11 +10,21 @@ export function createDisplayWindows(createWindow, appName) {
 
   const alive = (win) => win && !win.isDestroyed()
 
+  const syncStageFullscreen = () => {
+    if (!alive(stage)) return
+    const fullscreen = htmlFullscreen || stage.isFullScreen()
+    // 同步窗口全屏状态到页面根节点，使 F11 / PPT 切回抽奖时的全屏与 F 键 HTML 全屏保持一致的纯净大屏样式。
+    stage.webContents?.executeJavaScript?.(
+      `document.documentElement.toggleAttribute('data-stage-fullscreen', ${fullscreen ? 'true' : 'false'})`,
+    )?.catch?.(() => {})
+  }
+
   const updateStageLayer = () => {
     if (!alive(stage)) return
     const fullscreen = htmlFullscreen || stage.isFullScreen()
     stage.setAlwaysOnTop(!showingPresentation && fullscreen, 'screen-saver')
     stage.flashFrame(false)
+    syncStageFullscreen()
   }
 
   const reveal = (win, activate) => {
@@ -66,6 +76,24 @@ export function createDisplayWindows(createWindow, appName) {
       htmlFullscreen = false
       if (!showingPresentation && win.isVisible()) restoreFullscreen = false
       updateStageLayer()
+    })
+    win.webContents.on('did-finish-load', syncStageFullscreen)
+    win.webContents.on('before-input-event', (event, input) => {
+      // 窗口处于原生全屏（非 HTML 全屏）时，按 F 键直接退出全屏，避免再次触发 requestFullscreen 导致退不出。
+      if (
+        input?.type === 'keyDown'
+        && !input.isAutoRepeat
+        && !input.control
+        && !input.alt
+        && !input.meta
+        && String(input.key || '').toLowerCase() === 'f'
+        && win.isFullScreen()
+        && !htmlFullscreen
+      ) {
+        event.preventDefault()
+        restoreFullscreen = false
+        win.setFullScreen(false)
+      }
     })
     win.on('enter-full-screen', updateStageLayer)
     win.on('leave-full-screen', () => {

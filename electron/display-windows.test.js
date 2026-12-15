@@ -4,7 +4,13 @@ import { EventEmitter } from 'node:events'
 import { createDisplayWindows } from './display-windows.js'
 
 class TestWindow extends EventEmitter {
-  webContents = new EventEmitter()
+  webContents = Object.assign(new EventEmitter(), {
+    scripts: [],
+    executeJavaScript(code) {
+      this.scripts.push(code)
+      return Promise.resolve()
+    },
+  })
   visible = true
   minimized = false
   fullscreen = false
@@ -182,4 +188,27 @@ test('recreating a closed stage window for lottery target opens directly in full
   assert.equal(recreated.route, '/#/stage')
   assert.equal(recreated.options.fullscreen, true)
   assert.equal(recreated.options.activate, false)
+})
+
+test('window fullscreen syncs data-stage-fullscreen attribute and F key exits native fullscreen cleanly', () => {
+  const { windows } = setup()
+  const stage = windows.openStage()
+  stage.webContents.scripts = []
+
+  windows.setPresentationTarget('presentation')
+  windows.setPresentationTarget('stage')
+  assert.equal(stage.fullscreen, true)
+  assert.match(stage.webContents.scripts.at(-1), /data-stage-fullscreen', true/)
+
+  // 在原生全屏下按 F 键直接退出全屏并移除纯净全屏属性
+  let prevented = false
+  stage.webContents.emit(
+    'before-input-event',
+    { preventDefault: () => { prevented = true } },
+    { type: 'keyDown', key: 'f', isAutoRepeat: false, control: false, alt: false, meta: false },
+  )
+  assert.equal(prevented, true)
+  assert.equal(stage.fullscreen, false)
+  stage.emit('leave-full-screen')
+  assert.match(stage.webContents.scripts.at(-1), /data-stage-fullscreen', false/)
 })

@@ -937,24 +937,34 @@ kbd {
 /* ------------------------------------------------------------------ */
 
 .stage-page:fullscreen .stage-header,
-.stage-page:fullscreen .stage-footer {
+.stage-page:fullscreen .stage-footer,
+:root[data-stage-fullscreen] .stage-page .stage-header,
+:root[data-stage-fullscreen] .stage-page .stage-footer {
   display: none;
 }
 
-.stage-page:fullscreen .stage-main {
+.stage-page:fullscreen .stage-main,
+:root[data-stage-fullscreen] .stage-page .stage-main {
   padding-top: 3vh;
   max-width: 96vw;
 }
 
 /* 投影全屏时按舞台实际宽度放大头像，密集名单仍尽量保持每行十席。 */
 @media (min-width: 1100px) {
-  .stage-page:fullscreen .arena { container-type: inline-size; }
-  .stage-page:fullscreen .center-stage { padding-top: clamp(38px, 4.5vh, 58px); padding-bottom: clamp(22px, 3vh, 34px); }
-  .stage-page:fullscreen .name-wall[data-density='l'] { --avatar-size: clamp(140px, 15cqw, 240px); }
-  .stage-page:fullscreen .name-wall[data-density='m'] { --avatar-size: clamp(96px, 10cqw, 170px); }
-  .stage-page:fullscreen .name-wall[data-density='s'] { --avatar-size: clamp(78px, 8cqw, 136px); }
-  .stage-page:fullscreen .name-wall[data-density='xs'] { --avatar-size: clamp(54px, calc(10cqw - 76px), 112px); }
-  .stage-page:fullscreen .name-wall[data-density='xxs'] { --avatar-size: clamp(48px, calc(7cqw - 38px), 80px); }
+  .stage-page:fullscreen .arena,
+  :root[data-stage-fullscreen] .stage-page .arena { container-type: inline-size; }
+  .stage-page:fullscreen .center-stage,
+  :root[data-stage-fullscreen] .stage-page .center-stage { padding-top: clamp(38px, 4.5vh, 58px); padding-bottom: clamp(22px, 3vh, 34px); }
+  .stage-page:fullscreen .name-wall[data-density='l'],
+  :root[data-stage-fullscreen] .stage-page .name-wall[data-density='l'] { --avatar-size: clamp(140px, 15cqw, 240px); }
+  .stage-page:fullscreen .name-wall[data-density='m'],
+  :root[data-stage-fullscreen] .stage-page .name-wall[data-density='m'] { --avatar-size: clamp(96px, 10cqw, 170px); }
+  .stage-page:fullscreen .name-wall[data-density='s'],
+  :root[data-stage-fullscreen] .stage-page .name-wall[data-density='s'] { --avatar-size: clamp(78px, 8cqw, 136px); }
+  .stage-page:fullscreen .name-wall[data-density='xs'],
+  :root[data-stage-fullscreen] .stage-page .name-wall[data-density='xs'] { --avatar-size: clamp(54px, calc(10cqw - 76px), 112px); }
+  .stage-page:fullscreen .name-wall[data-density='xxs'],
+  :root[data-stage-fullscreen] .stage-page .name-wall[data-density='xxs'] { --avatar-size: clamp(48px, calc(7cqw - 38px), 80px); }
 }
 
 @keyframes appear {
