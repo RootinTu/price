@@ -3,7 +3,7 @@ import type { Person, Phase, SfxKey } from './types'
 import { CLIENT_ID, useStore, drawPool, prizeLimit } from './useStore'
 import { playSfx } from '../lib/audio'
 import { uid } from '../lib/random'
-import { isBoostEligiblePrize, sampleWithDeptCoverage } from '../lib/draw'
+import { isBoostEligiblePrize, isUniqueDeptPrize, sampleWithDeptCoverage } from '../lib/draw'
 import { createLiveTransport, type LiveTransport } from './liveTransport'
 
 /* ------------------------------------------------------------------ */
@@ -196,12 +196,15 @@ export const useLive = create<LiveStore>((set, get) => {
       return
     }
 
-    // 部门保底（<5人小部门合并为1组）+ 一至四等奖少中奖部门2倍提权（特等奖纯随机不提权）
+    // 部门保底（<5人小部门合并为1组）+ 一至四等奖自适应反比提权 + 二至四等奖同奖项不重复部门（特等奖纯随机）
     const isBoostPrize = isBoostEligiblePrize(data.prizes, prize.id)
+    const uniqueDept = isUniqueDeptPrize(data.prizes, prize.id)
     const winners = sampleWithDeptCoverage(pool, n, data.draw.deptCoverage !== false, {
       allPeople: data.people,
       records: data.records,
       isBoostPrize,
+      uniqueDept,
+      prizeId: prize.id,
     })
     const roundId = uid()
     const time = new Date().toISOString()

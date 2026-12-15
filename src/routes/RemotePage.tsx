@@ -5,7 +5,7 @@ import { flushPersistenceNow, hydrate, reloadFromSource, useStorage } from '../l
 import { authenticateRemote, extractUrlToken, fetchHealth, setDisplayTarget, setStoredRemoteToken } from '../lib/api'
 import { useCurrentPrize, useEffectiveBatch, usePool, useUsedCounts } from '../hooks/useLottery'
 import { useFlowController } from '../hooks/useFlowController'
-import { analyzeDeptDrawStrategy, isBoostEligiblePrize } from '../lib/draw'
+import { analyzeDeptDrawStrategy, isBoostEligiblePrize, isUniqueDeptPrize } from '../lib/draw'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { toast, toastError } from '../components/Toast'
 import { RemoteAuthGate, type RemoteAuthState } from '../remote/RemoteAuthGate'
@@ -118,6 +118,7 @@ function RemoteController() {
   const effective = useEffectiveBatch()
   const usedCounts = useUsedCounts()
   const isBoostPrize = useMemo(() => isBoostEligiblePrize(prizes, prize.id), [prizes, prize.id])
+  const uniqueDept = useMemo(() => isUniqueDeptPrize(prizes, prize.id), [prizes, prize.id])
   const deptStrategy = useMemo(
     () =>
       analyzeDeptDrawStrategy({
@@ -127,12 +128,17 @@ function RemoteController() {
         effective,
         enabled: draw.deptCoverage,
         isBoostPrize,
+        uniqueDept,
       }),
-    [pool, people, records, effective, draw.deptCoverage, isBoostPrize],
+    [pool, people, records, effective, draw.deptCoverage, isBoostPrize, uniqueDept],
   )
 
   const phase = useLive((s) => s.snapshot.phase)
   const winners = useLive((s) => s.snapshot.winners)
+  const prizeWinners = useMemo(
+    () => records.filter((r) => r.prizeId === prize.id).map((r) => r.person),
+    [records, prize.id],
+  )
   const peers = useLive((s) => s.peers)
   const startDraw = useLive((s) => s.startDraw)
   const stopDraw = useLive((s) => s.stopDraw)
@@ -320,6 +326,7 @@ function RemoteController() {
             rolling={rolling}
             stopReady={stopReady}
             winners={winners}
+            prizeWinners={prizeWinners}
             stageOnline={stageOnline}
             active={active}
             cueBusy={cueBusy}

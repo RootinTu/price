@@ -130,12 +130,9 @@ export default function StagePage() {
       setRollingNames(snapshot.winners)
       return
     }
-    // 待机：不预告待抽人员，席位交给「虚位以待」渲染
+    // 待机：不预告待抽人员，席位交给「虚位以待」或已抽完奖项的回看名单渲染
     setRollingNames([])
   }, [phase, pool, snapshot.batch, snapshot.winners, draw.rollInterval, effectiveBatch])
-
-  /** 名字墙上的席位数：待机时等于本轮可抽人数，其余阶段等于已出现的人数 */
-  const seats = phase === 'idle' ? effectiveBatch : rollingNames.length
 
   /* ---------------- 滚动音效 ---------------- */
   const sfxTimer = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -285,13 +282,35 @@ export default function StagePage() {
 
   const remaining = Math.max(0, prizeLimit(displayPrize) - (usedCounts[displayPrize.id] ?? 0))
 
+  /** 当前展示奖项的历史中奖名单（点回已抽完奖项时自动回显，不再空白） */
+  const prizeWinners = useMemo(
+    () => records.filter((r) => r.prizeId === displayPrize.id).map((r) => r.person),
+    [records, displayPrize.id],
+  )
+  const reviewingWinners = phase === 'idle' && remaining === 0 && prizeWinners.length > 0
+
+  /** 名字墙上的席位数：待机回看时展示已中奖人数，否则等于本轮可抽人数 / 揭晓人数 */
+  const seats =
+    phase === 'idle'
+      ? reviewingWinners
+        ? prizeWinners.length
+        : effectiveBatch
+      : rollingNames.length
+
   const roundLabel = useMemo(() => {
+    if (reviewingWinners) return `已揭晓 ${prizeWinners.length} 人`
     const n = phase === 'done' && snapshot.roundIndex > 0 ? snapshot.roundIndex : roundCount(records) + 1
     return `第 ${String(n).padStart(2, '0')} 轮`
-  }, [phase, snapshot.roundIndex, records])
+  }, [reviewingWinners, prizeWinners.length, phase, snapshot.roundIndex, records])
 
   const stageStatus =
-    phase === 'rolling' ? '幸运正在流转' : phase === 'done' ? '恭喜以下幸运得主' : '好运，即将揭晓'
+    phase === 'rolling'
+      ? '幸运正在流转'
+      : phase === 'done'
+        ? '恭喜以下幸运得主'
+        : reviewingWinners
+          ? '本奖项已全部揭晓'
+          : '好运，即将揭晓'
 
   const drawHint =
     phase === 'rolling'
@@ -300,15 +319,17 @@ export default function StagePage() {
         : stopReady
           ? '按空格键或点击停止，揭晓幸运名单'
           : '幸运正在汇聚，请稍候…'
-      : !canDraw
-        ? `${blockReason} · 可在管理端调大名额或切换奖项`
-        : phase === 'done'
-          ? '这一刻，幸运属于你'
-          : '虚位以待，准备好迎接属于你的高光时刻'
+      : reviewingWinners
+        ? `已揭晓全部 ${prizeWinners.length} 位幸运得主 · 可切换其他奖项继续抽奖`
+        : !canDraw
+          ? `${blockReason} · 可在管理端调大名额或切换奖项`
+          : phase === 'done'
+            ? '这一刻，幸运属于你'
+            : '虚位以待，准备好迎接属于你的高光时刻'
 
   const needGesture = bgm.blocked
 
-  const wallClass = `name-wall${phase === 'rolling' ? ' rolling' : ''}${phase === 'done' ? ' winners' : ''}`
+  const wallClass = `name-wall${phase === 'rolling' ? ' rolling' : ''}${phase === 'done' || reviewingWinners ? ' winners' : ''}`
   const prizeEffect = useMemo(() => resolvePrizeEffect(displayPrize), [displayPrize])
   const prizeTier = effectivePrizeTier(displayPrize)
   const customIntroUrl = useAssetUrl(
@@ -359,7 +380,7 @@ export default function StagePage() {
     }
   }, [introPlaying, introVideoSrc, prizeEffect.muted, snapshot.roundId])
 
-  const showBgVideo = !!bgVideoSrc && (phase === 'rolling' || phase === 'done')
+  const showBgVideo = !!bgVideoSrc && (phase === 'rolling' || phase === 'done' || reviewingWinners)
   useEffect(() => {
     const v = bgVideoRef.current
     if (!showBgVideo || !v) return
@@ -375,8 +396,9 @@ export default function StagePage() {
 
   const grandRolling = phase === 'rolling' && prizeTier === 'grand'
   const firstRolling = phase === 'rolling' && prizeTier === 'first'
-  const grandDone = phase === 'done' && prizeTier === 'grand'
-  const firstDone = phase === 'done' && prizeTier === 'first'
+  const grandDone = (phase === 'done' || reviewingWinners) && prizeTier === 'grand'
+  const firstDone = (phase === 'done' || reviewingWinners) && prizeTier === 'first'
+  const showRevealBurst = phase === 'done' && (prizeTier === 'grand' || prizeTier === 'first')
   const arenaClass = [
     'arena',
     grandRolling && 'grand-rolling',
@@ -587,7 +609,7 @@ export default function StagePage() {
                 </div>
               )}
 
-              {(grandDone || firstDone) && (
+              {showRevealBurst && (
                 <div
                   key={`reveal-${confetti.key}-${prizeTier}`}
                   className={`reveal-effects ${grandDone ? 'reveal-grand' : 'reveal-first'}`}
@@ -614,23 +636,20 @@ export default function StagePage() {
                 </div>
 
                 <div className={wallClass} data-density={densityOf(seats)} data-count={seats}>
-                  {phase === 'idle'
+                  {phase === 'idle' && !reviewingWinners
                     ? Array.from({ length: seats }, (_, i) => (
                         <EmptySeat key={`seat-${i}`} delay={i * 70} />
                       ))
-                    : rollingNames.map((person, i) => (
+                    : (reviewingWinners ? prizeWinners : rollingNames).map((person, i) => (
                         /*
-                          用下标而不是 person.id 做 key。
-                          key 里带 id 时，每换一次名字 React 就卸载重建这个节点，
-                          于是 .person 上那条 0.5s 的入场淡入动画每 90ms 重启一次，
-                          整面墙会一直停在半透明状态闪 —— 这就是「花眼」的来源。
-                          用下标则节点被复用，动画只在首次挂载时跑一遍。
+                          滚动/揭晓态用下标做 key 避免节点频繁卸载闪烁；
+                          切回已抽完奖项回看时带 prizeId 与 person.id，立即展示不重播入场延迟。
                         */
                         <PersonCard
-                          key={i}
+                          key={reviewingWinners ? `${displayPrize.id}-${person.id}-${i}` : i}
                           person={person}
                           delay={phase === 'done' ? i * draw.revealDelay : 0}
-                          animate={phase !== 'rolling'}
+                          animate={phase === 'done'}
                         />
                       ))}
                 </div>

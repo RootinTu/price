@@ -18,6 +18,7 @@ export function RemoteLotteryTab({
   rolling,
   stopReady,
   winners,
+  prizeWinners,
   stageOnline,
   active,
   cueBusy,
@@ -42,6 +43,7 @@ export function RemoteLotteryTab({
   rolling: boolean
   stopReady: boolean
   winners: Person[]
+  prizeWinners: Person[]
   stageOnline: boolean
   active: FlowStep | null
   cueBusy: boolean
@@ -99,24 +101,28 @@ export function RemoteLotteryTab({
             {deptStrategy.mode === 'coverage'
               ? `部门保底已生效（${effective} 名额 ≥ ${deptStrategy.groupCount} 分组）`
               : deptStrategy.mode === 'top4-boost'
-                ? `一至四等奖倾斜生效：最少中奖 4 组（${deptStrategy.boostedGroupLabels.join('、')}）概率 ×${deptStrategy.boostMultiplier}`
-                : `当前名额小于保底分组数（${deptStrategy.groupCount}），将全随机抽取`}
+                ? `一至四等奖自适应倾斜：${deptStrategy.boostedGroups.map((g) => `${g.label}(${g.multiplier.toFixed(1)}×)`).join('、')}${deptStrategy.uniqueDept ? ' · 不重复部门' : ''}`
+                : `当前名额小于保底分组数（${deptStrategy.groupCount}），将全随机抽取${deptStrategy.uniqueDept ? ' · 不重复部门' : ''}`}
           </p>
         )}
 
-        {phase === 'done' && winners.length > 0 && (
+        {(phase === 'done' && winners.length > 0) || (phase === 'idle' && prizeWinners.length > 0) ? (
           <>
-            <div className="remote-now-label">本轮中奖名单（{winners.length} 人）</div>
+            <div className="remote-now-label">
+              {phase === 'done' && winners.length > 0
+                ? `本轮中奖名单（${winners.length} 人）`
+                : `本奖项已中奖名单（${prizeWinners.length} 人）`}
+            </div>
             <div className="remote-winners">
-              {winners.map((w) => (
-                <span className="remote-winner-chip" key={w.id}>
+              {(phase === 'done' && winners.length > 0 ? winners : prizeWinners).map((w, i) => (
+                <span className="remote-winner-chip" key={`${w.id}-${i}`}>
                   {w.name}
                   {w.dept ? ` · ${w.dept}` : ''}
                 </span>
               ))}
             </div>
           </>
-        )}
+        ) : null}
       </section>
 
       <section className="remote-card">

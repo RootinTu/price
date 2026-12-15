@@ -5,7 +5,7 @@ import { useLive } from '../store/live'
 import { useStorage } from '../lib/persist'
 import { setDisplayTarget } from '../lib/api'
 import { usePool, useEffectiveBatch, useUsedCounts, useCurrentPrize } from '../hooks/useLottery'
-import { analyzeDeptDrawStrategy, isBoostEligiblePrize } from '../lib/draw'
+import { analyzeDeptDrawStrategy, isBoostEligiblePrize, isUniqueDeptPrize } from '../lib/draw'
 import { SFX_LABELS, playSfx } from '../lib/audio'
 import { toast } from '../components/Toast'
 import { ConfirmDialog } from '../components/ConfirmDialog'
@@ -30,8 +30,9 @@ export function ConsoleSection() {
   const prize = useCurrentPrize()
   const effective = useEffectiveBatch()
   const usedCounts = useUsedCounts()
-  /** 当前这一轮的部门保底 / 一至四等奖提权策略（特等奖纯随机） */
+  /** 当前这一轮的部门保底 / 一至四等奖提权 / 二至四等奖不重复部门策略（特等奖纯随机） */
   const isBoostPrize = useMemo(() => isBoostEligiblePrize(prizes, prize.id), [prizes, prize.id])
+  const uniqueDept = useMemo(() => isUniqueDeptPrize(prizes, prize.id), [prizes, prize.id])
   const deptStrategy = useMemo(
     () =>
       analyzeDeptDrawStrategy({
@@ -41,12 +42,20 @@ export function ConsoleSection() {
         effective,
         enabled: draw.deptCoverage,
         isBoostPrize,
+        uniqueDept,
       }),
-    [pool, people, records, effective, draw.deptCoverage, isBoostPrize],
+    [pool, people, records, effective, draw.deptCoverage, isBoostPrize, uniqueDept],
   )
 
   const phase = useLive((s) => s.snapshot.phase)
   const winners = useLive((s) => s.snapshot.winners)
+  /** 当前选中奖项的历史已中奖人员（切回已抽过的奖项时可直接查看） */
+  const prizeWinners = useMemo(
+    () => records.filter((r) => r.prizeId === prize.id).map((r) => r.person),
+    [records, prize.id],
+  )
+  const previewWinners = phase === 'done' && winners.length > 0 ? winners : phase === 'idle' ? prizeWinners : []
+  const previewLabel = phase === 'done' && winners.length > 0 ? '本轮中奖名单' : '本奖项已中奖名单'
   const peers = useLive((s) => s.peers)
   const startDraw = useLive((s) => s.startDraw)
   const stopDraw = useLive((s) => s.stopDraw)
@@ -175,19 +184,24 @@ export function ConsoleSection() {
                 ? `部门保底已生效：本轮 ${effective} 名额 ≥ ${deptStrategy.groupCount} 个分组（含 ${deptStrategy.smallDeptNames.length} 个不满 5 人小部门合并为 1 组），每组至少 1 人中奖`
                 : `部门保底已生效：本轮 ${effective} 个名额 ≥ ${deptStrategy.groupCount} 个部门，每个部门至少 1 人中奖`
               : deptStrategy.mode === 'top4-boost'
-                ? `一至四等奖倾斜已生效：当前中奖最少的 4 个分组（${deptStrategy.boostedGroupLabels.join('、')}）中奖概率提升 ${deptStrategy.boostMultiplier} 倍`
-                : `本轮 ${effective} 个名额 < ${deptStrategy.groupCount} 个保底分组，将全随机抽取`}
+                ? `一至四等奖自适应倾斜已生效：${deptStrategy.boostedGroups.map((g) => `${g.label}(${g.multiplier.toFixed(1)}×)`).join('、')}${deptStrategy.uniqueDept ? '（本奖不重复部门）' : ''}`
+                : `本轮 ${effective} 个名额 < ${deptStrategy.groupCount} 个保底分组，将全随机抽取${deptStrategy.uniqueDept ? '（本奖不重复部门）' : ''}`}
           </p>
         )}
 
-        {phase === 'done' && winners.length > 0 && (
-          <div className="winner-preview">
-            {winners.map((w) => (
-              <span className="chip" key={w.id}>
-                {w.name}
-                {w.dept ? ` · ${w.dept}` : ''}
-              </span>
-            ))}
+        {previewWinners.length > 0 && (
+          <div style={{ marginTop: 12 }}>
+            <div style={{ fontSize: 12, color: 'var(--muted-dim)', marginBottom: 6 }}>
+              {previewLabel}（{previewWinners.length} 人）
+            </div>
+            <div className="winner-preview" style={{ marginTop: 0 }}>
+              {previewWinners.map((w, i) => (
+                <span className="chip" key={`${w.id}-${i}`}>
+                  {w.name}
+                  {w.dept ? ` · ${w.dept}` : ''}
+                </span>
+              ))}
+            </div>
           </div>
         )}
       </div>

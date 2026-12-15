@@ -9,9 +9,11 @@
  * 2. 部门全覆盖保底（名额 ≥ 合并后有效分组数）：
  *    先给每个分组各随机留 1 个名额，其余名额再在全体里随机分配，最后整体洗牌。
  *
- * 3. 一至四等奖概率倾斜（特等奖不提权，保持纯随机）：
+ * 3. 一至四等奖自适应反比提权（特等奖不提权，保持纯随机）：
  *    名额不足以全覆盖时，统计整场已中奖记录中「按合并分组口径中奖人数最少的 4 个分组」，
- *    在密码学随机抽取时将这 4 组成员的中奖权重提升为 2 倍（温和倾斜，兼顾大部门公平）。
+ *    按「池内平均分组人数 / 当前分组剩余人数」自适应计算倍率（区间 0.8× ~ 4.0×）：
+ *    人数越少的部门提权倍率越高（封顶 4.0×），
+ *    人数高于均值的大部门即便进入最少 4 组，倍率也会自然削减至 0.8× ~ 0.99×。
  */
 
 import type { Person, Prize, WinRecord } from '../store/types'
@@ -27,11 +29,29 @@ export const MERGED_SMALL_DEPT_LABEL = '小部门联合组'
 export const TOP_PRIZE_BOOST_COUNT = 4
 /** 提权覆盖的最少中奖分组个数 */
 export const BOOST_LEAST_GROUP_COUNT = 4
-/** 提权倍率（整数权重，使用密码学无偏整数采样） */
+/** 自适应倍率下限（人数超过均值的大部门进入最少 4 组时自然削减，最低 0.8×） */
+export const BOOST_MIN_MULTIPLIER = 0.8
+/** 自适应倍率上限（小/中部门单人权重封顶，防止过度倾斜） */
+export const BOOST_MAX_MULTIPLIER = 4.0
+/** 兼容默认参考倍率导出 */
 export const BOOST_WEIGHT_MULTIPLIER = 2
+/** 定点整数权重缩放因子（1.00× = 100），确保密码学整数抽样零浮点偏差 */
+const WEIGHT_PRECISION = 100
+
+/**
+ * 均值反比自适应倍率：人数越少倍率越高，人数越多倍率越低。
+ * 公式：clamp(平均分组人数 / 当前组剩余人数, 0.8, 4.0)
+ */
+export function adaptiveBoostMultiplier(groupSize: number, avgGroupSize: number): number {
+  if (groupSize <= 0 || avgGroupSize <= 0) return BOOST_MIN_MULTIPLIER
+  const raw = avgGroupSize / groupSize
+  const clamped = Math.max(BOOST_MIN_MULTIPLIER, Math.min(BOOST_MAX_MULTIPLIER, raw))
+  return Math.round(clamped * WEIGHT_PRECISION) / WEIGHT_PRECISION
+}
 
 const GRAND_PRIZE_RE = /特等|终极|至尊|头等|grand/i
 const TIER_1_TO_4_RE = /[一二三四1234]等/
+const TIER_2_TO_4_RE = /[二三四234]等/
 
 /**
  * 判断某个奖项是否属于「一至四等奖」提权范围。
@@ -51,6 +71,27 @@ export function isBoostEligiblePrize(
   const nonGrand = prizes.filter((p) => !GRAND_PRIZE_RE.test((p.name ?? '').trim()))
   const idx = nonGrand.findIndex((p) => p.id === prizeId)
   return idx >= 0 && idx < TOP_PRIZE_BOOST_COUNT
+}
+
+/**
+ * 判断某个奖项是否启用「同奖项不允许重复抽出同一部门」（二、三、四等奖）。
+ * - 特等奖与一等奖不限制（一等奖通常仅 1 人）；
+ * - 显式命名的「二等奖 / 三等奖 / 四等奖」返回 true；
+ * - 自定义名称时，剔除特等奖后排在第 2~4 位（索引 1~3）的奖项返回 true。
+ */
+export function isUniqueDeptPrize(
+  prizes: readonly Pick<Prize, 'id' | 'name'>[],
+  prizeId: string,
+): boolean {
+  const prize = prizes.find((p) => p.id === prizeId)
+  if (!prize) return false
+  const name = (prize.name ?? '').trim()
+  if (GRAND_PRIZE_RE.test(name)) return false
+  if (TIER_2_TO_4_RE.test(name)) return true
+  if (TIER_1_TO_4_RE.test(name)) return false
+  const nonGrand = prizes.filter((p) => !GRAND_PRIZE_RE.test((p.name ?? '').trim()))
+  const idx = nonGrand.findIndex((p) => p.id === prizeId)
+  return idx >= 1 && idx < TOP_PRIZE_BOOST_COUNT
 }
 
 export interface MergedDeptPartition {
@@ -73,8 +114,17 @@ export interface DeptDrawOptions {
   records?: readonly WinRecord[]
   /** 当前奖项是否属于「一至四等奖」提权范围（特等奖为 false） */
   isBoostPrize?: boolean
-  /** 提权倍率，默认 BOOST_WEIGHT_MULTIPLIER (2) */
+  /** 是否限制同奖项内不允许重复抽出同一原始部门（二、三、四等奖） */
+  uniqueDept?: boolean
+  /** 当前奖项 ID（配合 uniqueDept，用于分批抽同一奖项时也避开已中奖部门） */
+  prizeId?: string
+  /** 若显式指定则覆盖自适应倍率（省略时默认按均值反比 0.8× ~ 4.0× 自适应计算） */
   boostMultiplier?: number
+}
+
+export interface BoostedGroupDetail {
+  label: string
+  multiplier: number
 }
 
 export interface DeptDrawStrategyInfo {
@@ -83,8 +133,12 @@ export interface DeptDrawStrategyInfo {
   smallDeptNames: string[]
   mergedSmallCount: number
   mode: 'off' | 'coverage' | 'top4-boost' | 'random'
-  /** mode === 'top4-boost' 时，确定或优先提权的分组展示名（仅用于后台提示） */
+  /** 是否启用同奖项不重复部门限制（二、三、四等奖） */
+  uniqueDept: boolean
+  /** mode === 'top4-boost' 时，被提权分组名称列表 */
   boostedGroupLabels: string[]
+  /** mode === 'top4-boost' 时，各提权分组及其实时自适应倍率 */
+  boostedGroups: BoostedGroupDetail[]
   boostMultiplier: number
 }
 
@@ -224,29 +278,79 @@ function pickLeastWinningGroups(
   return ordered.slice(0, count)
 }
 
-/** 密码学无偏整数加权无放回抽样 */
+/** 计算各提权分组对应的实际权重倍率映射 */
+function buildBoostMultiplierMap(
+  boostedKeys: readonly string[],
+  activeGroups: ReadonlyMap<string, Person[]>,
+  fixedMultiplier?: number,
+): Map<string, number> {
+  const map = new Map<string, number>()
+  if (boostedKeys.length === 0 || activeGroups.size === 0) return map
+  let totalPeople = 0
+  for (const members of activeGroups.values()) totalPeople += members.length
+  const avgGroupSize = totalPeople / activeGroups.size
+  for (const key of boostedKeys) {
+    const size = activeGroups.get(key)?.length ?? 0
+    const mult =
+      fixedMultiplier !== undefined
+        ? fixedMultiplier
+        : adaptiveBoostMultiplier(size, avgGroupSize)
+    map.set(key, mult)
+  }
+  return map
+}
+
+/**
+ * 密码学无偏定点整数加权无放回抽样（1.00× = 100）。
+ * 当 uniqueDept = true 时，同一轮（以及 initialUsedDepts 中的同奖项前期批次）
+ * 优先只从未命中过的原始部门抽取；若剩余可选部门已耗尽则自动放宽兜底。
+ */
 function weightedSample(
   pool: readonly Person[],
   n: number,
-  weightOf: (person: Person) => number,
+  multiplierOf: (person: Person) => number,
+  uniqueDept = false,
+  initialUsedDepts?: ReadonlySet<string>,
 ): Person[] {
   const remaining = [...pool]
   const picked: Person[] = []
+  const usedDepts = new Set<string>(initialUsedDepts ?? [])
   const count = Math.max(0, Math.min(n, remaining.length))
 
   for (let k = 0; k < count; k++) {
+    let candidateIndices: number[] = []
+    if (uniqueDept) {
+      for (let i = 0; i < remaining.length; i++) {
+        const d = deptNameOf(remaining[i])
+        if (!d || !usedDepts.has(d)) candidateIndices.push(i)
+      }
+    }
+    if (candidateIndices.length === 0) {
+      candidateIndices = remaining.map((_, i) => i)
+    }
+
     let totalWeight = 0
-    for (const p of remaining) totalWeight += Math.max(1, Math.floor(weightOf(p)))
+    const weights: number[] = new Array(candidateIndices.length)
+    for (let i = 0; i < candidateIndices.length; i++) {
+      const person = remaining[candidateIndices[i]]
+      const w = Math.max(1, Math.round(multiplierOf(person) * WEIGHT_PRECISION))
+      weights[i] = w
+      totalWeight += w
+    }
     let r = randomInt(totalWeight)
-    let chosenIdx = remaining.length - 1
-    for (let i = 0; i < remaining.length; i++) {
-      r -= Math.max(1, Math.floor(weightOf(remaining[i])))
+    let chosenPos = candidateIndices.length - 1
+    for (let i = 0; i < candidateIndices.length; i++) {
+      r -= weights[i]
       if (r < 0) {
-        chosenIdx = i
+        chosenPos = i
         break
       }
     }
-    picked.push(remaining[chosenIdx])
+    const chosenIdx = candidateIndices[chosenPos]
+    const winner = remaining[chosenIdx]
+    picked.push(winner)
+    const winDept = deptNameOf(winner)
+    if (winDept) usedDepts.add(winDept)
     remaining.splice(chosenIdx, 1)
   }
 
@@ -263,6 +367,7 @@ export function analyzeDeptDrawStrategy(params: {
   effective: number
   enabled: boolean
   isBoostPrize: boolean
+  uniqueDept?: boolean
   boostMultiplier?: number
 }): DeptDrawStrategyInfo {
   const {
@@ -272,10 +377,12 @@ export function analyzeDeptDrawStrategy(params: {
     effective,
     enabled,
     isBoostPrize,
-    boostMultiplier = BOOST_WEIGHT_MULTIPLIER,
+    uniqueDept = false,
+    boostMultiplier,
   } = params
   const part = partitionMergedDeptGroups(pool, allPeople)
   const smallDeptNames = [...part.smallDeptNames]
+  const fallbackMult = boostMultiplier ?? BOOST_WEIGHT_MULTIPLIER
 
   if (!enabled || part.rawDeptCount === 0 || effective <= 0) {
     return {
@@ -284,8 +391,10 @@ export function analyzeDeptDrawStrategy(params: {
       smallDeptNames,
       mergedSmallCount: part.mergedSmallCount,
       mode: 'off',
+      uniqueDept: false,
       boostedGroupLabels: [],
-      boostMultiplier,
+      boostedGroups: [],
+      boostMultiplier: fallbackMult,
     }
   }
 
@@ -296,12 +405,14 @@ export function analyzeDeptDrawStrategy(params: {
       smallDeptNames,
       mergedSmallCount: part.mergedSmallCount,
       mode: 'coverage',
+      uniqueDept: false,
       boostedGroupLabels: [],
-      boostMultiplier,
+      boostedGroups: [],
+      boostMultiplier: fallbackMult,
     }
   }
 
-  if (isBoostPrize && boostMultiplier > 1) {
+  if (isBoostPrize && (boostMultiplier === undefined || boostMultiplier > 1)) {
     const boosted = pickLeastWinningGroups(
       part.allActiveGroups,
       records,
@@ -310,14 +421,21 @@ export function analyzeDeptDrawStrategy(params: {
       true,
     )
     if (boosted.length > 0) {
+      const multMap = buildBoostMultiplierMap(boosted, part.allActiveGroups, boostMultiplier)
+      const boostedGroups = boosted.map((key) => ({
+        label: groupLabelOf(key),
+        multiplier: multMap.get(key) ?? BOOST_MIN_MULTIPLIER,
+      }))
       return {
         rawDeptCount: part.rawDeptCount,
         groupCount: part.groups.size,
         smallDeptNames,
         mergedSmallCount: part.mergedSmallCount,
         mode: 'top4-boost',
-        boostedGroupLabels: boosted.map(groupLabelOf),
-        boostMultiplier,
+        uniqueDept,
+        boostedGroupLabels: boostedGroups.map((g) => g.label),
+        boostedGroups,
+        boostMultiplier: fallbackMult,
       }
     }
   }
@@ -328,18 +446,20 @@ export function analyzeDeptDrawStrategy(params: {
     smallDeptNames,
     mergedSmallCount: part.mergedSmallCount,
     mode: 'random',
+    uniqueDept,
     boostedGroupLabels: [],
-    boostMultiplier,
+    boostedGroups: [],
+    boostMultiplier: fallbackMult,
   }
 }
 
 /**
- * 部门保底 + 前 4 大奖少中奖部门提权抽样。
+ * 部门保底 + 一至四等奖自适应反比提权抽样（二至四等奖同奖项不重复部门）。
  *
  * @param pool    候选池
  * @param n       本轮名额
  * @param enabled 是否启用部门保底与平衡策略；关掉即退回纯随机
- * @param options 可选上下文（完整名单、已中奖记录、是否为前 4 个奖）
+ * @param options 可选上下文（完整名单、已中奖记录、是否为一至四等奖、是否不重复部门）
  * @returns 打乱顺序后的中奖者，长度 = min(n, pool.length)
  */
 export function sampleWithDeptCoverage(
@@ -371,9 +491,26 @@ export function sampleWithDeptCoverage(
     return sample([...reserved, ...extra], reserved.length + extra.length)
   }
 
-  // 场景 B：名额不足全覆盖，且属于「一至四等奖」（不含特等奖） → 中奖人数最少的 4 个分组权重 × 2
-  const boostMult = options.boostMultiplier ?? BOOST_WEIGHT_MULTIPLIER
-  if (options.isBoostPrize && boostMult > 1 && options.records && options.records.length > 0) {
+  // 若开启同奖项不重复部门（二/三/四等奖），同步收集同 prizeId 已抽中的部门（兼容分批抽同一奖项）
+  const uniqueDept = options.uniqueDept === true
+  const initialUsedDepts = new Set<string>()
+  if (uniqueDept && options.prizeId && options.records) {
+    for (const r of options.records) {
+      if (r.prizeId === options.prizeId) {
+        const d = deptNameOf(r.person)
+        if (d) initialUsedDepts.add(d)
+      }
+    }
+  }
+
+  // 场景 B：名额不足全覆盖，且属于「一至四等奖」（不含特等奖） → 最少中奖 4 组均值反比自适应倍率（0.8× ~ 4.0×）
+  const fixedMult = options.boostMultiplier
+  if (
+    options.isBoostPrize &&
+    (fixedMult === undefined || fixedMult > 1) &&
+    options.records &&
+    options.records.length > 0
+  ) {
     const boostedList = pickLeastWinningGroups(
       part.allActiveGroups,
       options.records,
@@ -382,15 +519,25 @@ export function sampleWithDeptCoverage(
       false,
     )
     if (boostedList.length > 0) {
-      const boostedSet = new Set(boostedList)
-      const picked = weightedSample(pool, total, (p) => {
-        const key = mergedGroupKeyOf(p, part.smallDeptNames)
-        return key && boostedSet.has(key) ? boostMult : 1
-      })
+      const multMap = buildBoostMultiplierMap(boostedList, part.allActiveGroups, fixedMult)
+      const picked = weightedSample(
+        pool,
+        total,
+        (p) => {
+          const key = mergedGroupKeyOf(p, part.smallDeptNames)
+          return (key && multMap.get(key)) || 1
+        },
+        uniqueDept,
+        initialUsedDepts,
+      )
       return sample(picked, picked.length)
     }
   }
 
-  // 场景 C：其余情况退回纯随机
+  // 场景 C：其余情况（如无历史记录的二/三/四等奖仍保留不重复部门，特等奖纯随机）
+  if (uniqueDept) {
+    const picked = weightedSample(pool, total, () => 1, true, initialUsedDepts)
+    return sample(picked, picked.length)
+  }
   return sample(pool, total)
 }
