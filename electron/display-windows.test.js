@@ -150,3 +150,36 @@ test('lottery fullscreen is restored if Chromium leaves HTML fullscreen while it
   assert.equal(stage.topmost, true)
   assert.equal(stage.visible, true)
 })
+
+test('switching to lottery stage enters fullscreen even when stage started windowed', () => {
+  const { windows } = setup()
+  const stage = windows.openStage()
+  assert.equal(stage.fullscreen, false)
+
+  windows.setPresentationTarget('presentation')
+  assert.equal(stage.visible, false)
+
+  stage.calls = []
+  windows.setPresentationTarget('stage')
+  assert.equal(stage.visible, true)
+  assert.equal(stage.fullscreen, true)
+  assert.equal(stage.topmost, true)
+
+  // 必须先显示窗口再进入全屏，避免 Windows 隐藏态 setFullScreen 失效
+  const showIdx = stage.calls.findIndex(([action]) => action === 'showInactive')
+  const fsIdx = stage.calls.findIndex(([action, flag]) => action === 'fullscreen' && flag === true)
+  assert.ok(showIdx >= 0 && fsIdx > showIdx)
+})
+
+test('recreating a closed stage window for lottery target opens directly in fullscreen', () => {
+  const { windows, created } = setup()
+  const firstStage = windows.openStage()
+  firstStage.destroyed = true
+  firstStage.emit('closed')
+
+  windows.setPresentationTarget('stage')
+  const recreated = created.at(-1)
+  assert.equal(recreated.route, '/#/stage')
+  assert.equal(recreated.options.fullscreen, true)
+  assert.equal(recreated.options.activate, false)
+})

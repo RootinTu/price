@@ -44,18 +44,21 @@ export function createDisplayWindows(createWindow, appName) {
     slides.hide()
   }
 
-  const openStage = ({ activate = true } = {}) => {
+  const openStage = ({ activate = true, fullscreen = false } = {}) => {
     showingPresentation = false
     showingSlides = false
+    if (fullscreen) restoreFullscreen = true
     backgroundSlides()
     if (alive(admin)) admin.setAlwaysOnTop(false)
     if (alive(stage)) {
+      // Windows 下对隐藏窗口调用 setFullScreen(true) 可能在 showInactive 后失效，先显窗再置全屏并置顶。
+      reveal(stage, activate)
       if (restoreFullscreen && !htmlFullscreen && !stage.isFullScreen()) stage.setFullScreen(true)
       updateStageLayer()
-      reveal(stage, activate)
+      if (!activate) stage.moveTop()
       return stage
     }
-    stage = createWindow('/#/stage', { activate })
+    stage = createWindow('/#/stage', { activate, fullscreen: restoreFullscreen })
     const win = stage
     htmlFullscreen = false
     win.webContents.on('enter-html-full-screen', () => { htmlFullscreen = true; updateStageLayer() })
@@ -69,7 +72,14 @@ export function createDisplayWindows(createWindow, appName) {
       if (!showingPresentation && win.isVisible()) restoreFullscreen = false
       updateStageLayer()
     })
-    win.on('ready-to-show', () => { if (showingPresentation) backgroundStage(); else updateStageLayer() })
+    win.on('ready-to-show', () => {
+      if (showingPresentation) {
+        backgroundStage()
+      } else {
+        if (restoreFullscreen && !htmlFullscreen && !win.isFullScreen()) win.setFullScreen(true)
+        updateStageLayer()
+      }
+    })
     win.on('closed', () => { if (stage === win) { stage = null; htmlFullscreen = false; restoreFullscreen = false } })
     return win
   }
@@ -123,8 +133,8 @@ export function createDisplayWindows(createWindow, appName) {
     } else if (target === 'slides') {
       openSlides()
     } else {
-      // 先把原来的投屏窗口接到前面，再让 PPT 放映留在后台，不露出桌面。
-      openStage({ activate: false })
+      // 先把抽奖大屏以全屏接到前面，再让 PPT 放映留在后台，不露出桌面或小窗口。
+      openStage({ activate: false, fullscreen: true })
     }
   }
 
