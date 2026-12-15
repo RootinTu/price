@@ -14,6 +14,7 @@ import type {
   WinRecord,
 } from './types'
 import { activeFlowStep, normalizePages, sourcePagesOf } from '../lib/flow'
+import { resolvePrizeEffect } from '../lib/prizeEffect'
 import { demoPeople } from '../lib/csv'
 import { uid } from '../lib/random'
 import { DEFAULT_COPY } from '../lib/theme'
@@ -118,7 +119,7 @@ export function normalizePrizes(prizes: readonly Prize[]): Prize[] {
   return prizes.map((p) => {
     const total = Number.isFinite(p.total) ? Math.max(1, Math.floor(p.total)) : 1
     const maxDraw = Number.isFinite(p.maxDraw) ? Math.max(1, Math.floor(p.maxDraw)) : total
-    return { ...p, total, maxDraw }
+    return p.effect ? { ...p, total, maxDraw, effect: resolvePrizeEffect(p) } : { ...p, total, maxDraw }
   })
 }
 

@@ -12,7 +12,8 @@ import { backgroundStyle } from '../lib/theme'
 import { playSfx, unlockAudio } from '../lib/audio'
 import { sample } from '../lib/random'
 import { EmptySeat, PersonCard } from '../components/PersonCard'
-import { Confetti } from '../components/Confetti'
+import { Confetti, type ConfettiTier } from '../components/Confetti'
+import { BUILTIN_EFFECT_VIDEOS, effectivePrizeTier, resolvePrizeEffect } from '../lib/prizeEffect'
 import { toast } from '../components/Toast'
 import type { Person } from '../store/types'
 
@@ -154,9 +155,17 @@ export default function StagePage() {
   }, [phase, audio.sfxEnabled, audio.rollSfx, audio.sfxVolume, draw.soundOnDraw])
 
   /* ---------------- 中奖撒金 ---------------- */
-  const [confettiKey, setConfettiKey] = useState(0)
+  const [confetti, setConfetti] = useState<{ key: number; tier: ConfettiTier }>({ key: 0, tier: 'normal' })
+  const latestTierRef = useRef<ConfettiTier>('normal')
+  const activePrizeObj = (phase !== 'idle' && snapshot.prizeId
+    ? prizes.find((p) => p.id === snapshot.prizeId)
+    : prize) ?? prize
+  latestTierRef.current = effectivePrizeTier(activePrizeObj)
+
   useEffect(() => {
-    if (phase === 'done') setConfettiKey((k) => k + 1)
+    if (phase === 'done') {
+      setConfetti((prev) => ({ key: prev.key + 1, tier: latestTierRef.current }))
+    }
   }, [phase, snapshot.roundId])
 
   /* ---------------- 全屏 ---------------- */
@@ -300,7 +309,82 @@ export default function StagePage() {
   const needGesture = bgm.blocked
 
   const wallClass = `name-wall${phase === 'rolling' ? ' rolling' : ''}${phase === 'done' ? ' winners' : ''}`
-  const grandRolling = phase === 'rolling' && displayPrize.name.trim() === '特等奖'
+  const prizeEffect = useMemo(() => resolvePrizeEffect(displayPrize), [displayPrize])
+  const prizeTier = effectivePrizeTier(displayPrize)
+  const customIntroUrl = useAssetUrl(
+    prizeEffect.videoEnabled && prizeEffect.introMode === 'custom' ? prizeEffect.introAssetId : null,
+  )
+  const customBgUrl = useAssetUrl(
+    prizeEffect.videoEnabled && prizeEffect.bgMode === 'custom' ? prizeEffect.bgAssetId : null,
+  )
+  const introVideoSrc = !prizeEffect.videoEnabled
+    ? null
+    : prizeEffect.introMode === 'builtin'
+      ? BUILTIN_EFFECT_VIDEOS[prizeEffect.theme].intro
+      : prizeEffect.introMode === 'custom'
+        ? customIntroUrl
+        : null
+  const bgVideoSrc = !prizeEffect.videoEnabled
+    ? null
+    : prizeEffect.bgMode === 'builtin'
+      ? BUILTIN_EFFECT_VIDEOS[prizeEffect.theme].bg
+      : prizeEffect.bgMode === 'custom'
+        ? customBgUrl
+        : null
+
+  const [introPlaying, setIntroPlaying] = useState(false)
+  const introVideoRef = useRef<HTMLVideoElement>(null)
+  const bgVideoRef = useRef<HTMLVideoElement>(null)
+
+  useEffect(() => {
+    if (phase === 'rolling' && introVideoSrc) {
+      setIntroPlaying(true)
+    } else {
+      setIntroPlaying(false)
+    }
+  }, [phase, snapshot.roundId, introVideoSrc])
+
+  // 自动播放兜底：若浏览器阻止有声视频自动播放，自动降级为静音重播避免黑屏卡住
+  useEffect(() => {
+    const v = introVideoRef.current
+    if (!introPlaying || !v) return
+    v.currentTime = 0
+    v.muted = prizeEffect.muted
+    const p = v.play()
+    if (p) {
+      p.catch(() => {
+        v.muted = true
+        void v.play().catch(() => setIntroPlaying(false))
+      })
+    }
+  }, [introPlaying, introVideoSrc, prizeEffect.muted, snapshot.roundId])
+
+  const showBgVideo = !!bgVideoSrc && (phase === 'rolling' || phase === 'done')
+  useEffect(() => {
+    const v = bgVideoRef.current
+    if (!showBgVideo || !v) return
+    v.muted = prizeEffect.muted
+    const p = v.play()
+    if (p) {
+      p.catch(() => {
+        v.muted = true
+        void v.play().catch(() => {})
+      })
+    }
+  }, [showBgVideo, bgVideoSrc, prizeEffect.muted])
+
+  const grandRolling = phase === 'rolling' && prizeTier === 'grand'
+  const firstRolling = phase === 'rolling' && prizeTier === 'first'
+  const grandDone = phase === 'done' && prizeTier === 'grand'
+  const firstDone = phase === 'done' && prizeTier === 'first'
+  const arenaClass = [
+    'arena',
+    grandRolling && 'grand-rolling',
+    firstRolling && 'first-rolling',
+    grandDone && 'grand-done',
+    firstDone && 'first-done',
+    showBgVideo && 'has-effect-video',
+  ].filter(Boolean).join(' ')
 
   const stageOnstage = peers.some((p) => p.role === 'admin')
 
@@ -405,30 +489,116 @@ export default function StagePage() {
               </div>
             </aside>
 
-            <div className={`arena${grandRolling ? ' grand-rolling' : ''}`} aria-live={phase === 'done' ? 'polite' : 'off'}>
+            <div className={arenaClass} aria-live={phase === 'done' ? 'polite' : 'off'}>
               <div className="arena-top">
                 <span>{stageStatus}</span>
                 <span>{roundLabel}</span>
               </div>
 
-              {grandRolling && (
-                <>
-                  <div className="grand-draw-effects" aria-hidden="true">
-                    <span className="grand-halo grand-halo-outer" />
-                    <span className="grand-halo grand-halo-inner" />
-                    <span className="grand-sweep" />
+              {showBgVideo && bgVideoSrc && (
+                <div className={`effect-video-bg-wrap theme-${prizeEffect.theme}`} aria-hidden="true">
+                  <video
+                    ref={bgVideoRef}
+                    className="effect-video-bg"
+                    src={bgVideoSrc}
+                    autoPlay
+                    loop
+                    playsInline
+                    muted={prizeEffect.muted}
+                  />
+                  <span className="effect-video-scrim" />
+                </div>
+              )}
+
+              {grandRolling && !showBgVideo && (
+                <div className="grand-draw-effects" aria-hidden="true">
+                  <span className="grand-beam beam-left" />
+                  <span className="grand-beam beam-right" />
+                  <span className="grand-halo grand-halo-outer" />
+                  <span className="grand-halo grand-halo-inner" />
+                  <span className="grand-halo grand-halo-core" />
+                  <span className="grand-sweep" />
+                  <div className="tier-sparks">
+                    {Array.from({ length: 12 }, (_, i) => <i key={i} />)}
                   </div>
-                  <div className="grand-intro" aria-hidden="true">
-                    <div className="grand-comet-field">
-                      {Array.from({ length: 8 }, (_, i) => <i key={i} />)}
-                    </div>
-                    <div className="grand-gate"><span>✦</span></div>
-                    <div className="grand-intro-label">
-                      <strong>特等奖</strong>
-                      <small>幸运正在降临</small>
-                    </div>
+                </div>
+              )}
+
+              {firstRolling && !showBgVideo && (
+                <div className="first-draw-effects" aria-hidden="true">
+                  <span className="first-beam" />
+                  <span className="first-halo first-halo-outer" />
+                  <span className="first-halo first-halo-inner" />
+                  <span className="first-sweep" />
+                  <div className="tier-sparks">
+                    {Array.from({ length: 8 }, (_, i) => <i key={i} />)}
                   </div>
-                </>
+                </div>
+              )}
+
+              {introPlaying && introVideoSrc && (
+                <div
+                  className={`effect-video-intro-wrap theme-${prizeEffect.theme}`}
+                  onClick={() => setIntroPlaying(false)}
+                  title="点击可立即跳过片头"
+                >
+                  <video
+                    ref={introVideoRef}
+                    className="effect-video-intro"
+                    src={introVideoSrc}
+                    autoPlay
+                    playsInline
+                    muted={prizeEffect.muted}
+                    onEnded={() => setIntroPlaying(false)}
+                    onError={() => setIntroPlaying(false)}
+                  />
+                  {prizeEffect.introMode === 'builtin' && (
+                    <div className="effect-video-intro-label" aria-hidden="true">
+                      <strong>{displayPrize.name}</strong>
+                      <small>{prizeEffect.theme === 'crimson' ? '鸿运当头 · 终极幸运降临' : '荣耀时刻即将揭晓'}</small>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {!introPlaying && grandRolling && !introVideoSrc && !prizeEffect.videoEnabled && (
+                <div className="grand-intro" aria-hidden="true">
+                  <div className="grand-comet-field">
+                    {Array.from({ length: 12 }, (_, i) => <i key={i} />)}
+                  </div>
+                  <div className="grand-gate"><span>✦</span></div>
+                  <div className="grand-intro-label">
+                    <strong>{displayPrize.name}</strong>
+                    <small>鸿运当头 · 终极幸运降临</small>
+                  </div>
+                </div>
+              )}
+
+              {!introPlaying && firstRolling && !introVideoSrc && !prizeEffect.videoEnabled && (
+                <div className="first-intro" aria-hidden="true">
+                  <div className="first-ray-field">
+                    {Array.from({ length: 6 }, (_, i) => <i key={i} />)}
+                  </div>
+                  <div className="first-crest"><span>♛</span></div>
+                  <div className="first-intro-label">
+                    <strong>{displayPrize.name}</strong>
+                    <small>荣耀时刻即将揭晓</small>
+                  </div>
+                </div>
+              )}
+
+              {(grandDone || firstDone) && (
+                <div
+                  key={`reveal-${confetti.key}-${prizeTier}`}
+                  className={`reveal-effects ${grandDone ? 'reveal-grand' : 'reveal-first'}`}
+                  aria-hidden="true"
+                >
+                  <span className="reveal-flash" />
+                  <span className="reveal-ring ring-1" />
+                  <span className="reveal-ring ring-2" />
+                  {grandDone && <span className="reveal-ring ring-3" />}
+                  {grandDone && <span className="reveal-crown-orbit" />}
+                </div>
               )}
 
               <div className="orbital ring-one" />
@@ -468,7 +638,7 @@ export default function StagePage() {
                 <p className="draw-hint">{drawHint}</p>
               </div>
 
-              <Confetti fireKey={confettiKey} enabled={draw.confetti} />
+              <Confetti fireKey={confetti.key} enabled={draw.confetti} tier={confetti.tier} />
               <div className="arena-bottom">
                 <span>{copy.arenaBottom}</span>
               </div>

@@ -10,21 +10,27 @@ export function createDisplayWindows(createWindow, appName) {
 
   const alive = (win) => win && !win.isDestroyed()
 
-  const syncStageFullscreen = () => {
+  const syncStageFullscreen = (fullscreen, exitHtml = false) => {
     if (!alive(stage)) return
-    const fullscreen = htmlFullscreen || stage.isFullScreen()
+    const flag = fullscreen ? 'true' : 'false'
+    const cleanup = exitHtml
+      ? ';if(document.fullscreenElement){document.exitFullscreen().catch(()=>{})}'
+      : ''
     // 同步窗口全屏状态到页面根节点，使 F11 / PPT 切回抽奖时的全屏与 F 键 HTML 全屏保持一致的纯净大屏样式。
     stage.webContents?.executeJavaScript?.(
-      `document.documentElement.toggleAttribute('data-stage-fullscreen', ${fullscreen ? 'true' : 'false'})`,
+      `document.documentElement.toggleAttribute('data-stage-fullscreen', ${flag})${cleanup}`,
     )?.catch?.(() => {})
   }
 
-  const updateStageLayer = () => {
+  const updateStageLayer = (fullscreenOverride, { exitHtml = false } = {}) => {
     if (!alive(stage)) return
-    const fullscreen = htmlFullscreen || stage.isFullScreen()
+    // Electron 44 在 Windows 触发 enter/leave-full-screen 瞬间，isFullScreen() 尚未更新，优先使用事件明确状态。
+    const fullscreen = typeof fullscreenOverride === 'boolean'
+      ? fullscreenOverride
+      : (htmlFullscreen || stage.isFullScreen())
     stage.setAlwaysOnTop(!showingPresentation && fullscreen, 'screen-saver')
     stage.flashFrame(false)
-    syncStageFullscreen()
+    syncStageFullscreen(fullscreen, exitHtml)
   }
 
   const reveal = (win, activate) => {
@@ -63,21 +69,25 @@ export function createDisplayWindows(createWindow, appName) {
     if (alive(stage)) {
       // Windows 下对隐藏窗口调用 setFullScreen(true) 可能在 showInactive 后失效，先显窗再置全屏并置顶。
       reveal(stage, activate)
-      if (restoreFullscreen && !htmlFullscreen && !stage.isFullScreen()) stage.setFullScreen(true)
-      updateStageLayer()
+      let enteredFullscreen = false
+      if (restoreFullscreen && !htmlFullscreen && !stage.isFullScreen()) {
+        stage.setFullScreen(true)
+        enteredFullscreen = true
+      }
+      updateStageLayer(enteredFullscreen ? true : undefined)
       if (!activate) stage.moveTop()
       return stage
     }
     stage = createWindow('/#/stage', { activate, fullscreen: restoreFullscreen })
     const win = stage
     htmlFullscreen = false
-    win.webContents.on('enter-html-full-screen', () => { htmlFullscreen = true; updateStageLayer() })
+    win.webContents.on('enter-html-full-screen', () => { htmlFullscreen = true; updateStageLayer(true) })
     win.webContents.on('leave-html-full-screen', () => {
       htmlFullscreen = false
       if (!showingPresentation && win.isVisible()) restoreFullscreen = false
-      updateStageLayer()
+      updateStageLayer(false)
     })
-    win.webContents.on('did-finish-load', syncStageFullscreen)
+    win.webContents.on('did-finish-load', () => syncStageFullscreen(htmlFullscreen || win.isFullScreen()))
     win.webContents.on('before-input-event', (event, input) => {
       // 窗口处于原生全屏（非 HTML 全屏）时，按 F 键直接退出全屏，避免再次触发 requestFullscreen 导致退不出。
       if (
@@ -93,19 +103,25 @@ export function createDisplayWindows(createWindow, appName) {
         event.preventDefault()
         restoreFullscreen = false
         win.setFullScreen(false)
+        updateStageLayer(false, { exitHtml: true })
       }
     })
-    win.on('enter-full-screen', updateStageLayer)
+    win.on('enter-full-screen', () => updateStageLayer(true))
     win.on('leave-full-screen', () => {
+      htmlFullscreen = false
       if (!showingPresentation && win.isVisible()) restoreFullscreen = false
-      updateStageLayer()
+      updateStageLayer(false, { exitHtml: true })
     })
     win.on('ready-to-show', () => {
       if (showingPresentation) {
         backgroundStage()
       } else {
-        if (restoreFullscreen && !htmlFullscreen && !win.isFullScreen()) win.setFullScreen(true)
-        updateStageLayer()
+        let enteredFullscreen = false
+        if (restoreFullscreen && !htmlFullscreen && !win.isFullScreen()) {
+          win.setFullScreen(true)
+          enteredFullscreen = true
+        }
+        updateStageLayer(enteredFullscreen ? true : undefined)
       }
     })
     win.on('closed', () => { if (stage === win) { stage = null; htmlFullscreen = false; restoreFullscreen = false } })
@@ -161,8 +177,10 @@ export function createDisplayWindows(createWindow, appName) {
     } else if (target === 'slides') {
       openSlides()
     } else {
-      // 先把抽奖大屏以全屏接到前面，再让 PPT 放映留在后台，不露出桌面或小窗口。
-      openStage({ activate: false, fullscreen: true })
+      // 仅在从全屏 PPT / 幻灯片放映切回抽奖大屏时自动进入纯净全屏；
+      // 若当前已在抽奖大屏窗口化操作（如直接点“开始抽奖”），尊重当前窗口态，不强制拉全屏。
+      const fromPresentation = showingPresentation
+      openStage({ activate: false, fullscreen: fromPresentation })
     }
   }
 

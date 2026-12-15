@@ -180,6 +180,7 @@ test('switching to lottery stage enters fullscreen even when stage started windo
 test('recreating a closed stage window for lottery target opens directly in fullscreen', () => {
   const { windows, created } = setup()
   const firstStage = windows.openStage()
+  windows.setPresentationTarget('presentation')
   firstStage.destroyed = true
   firstStage.emit('closed')
 
@@ -188,6 +189,19 @@ test('recreating a closed stage window for lottery target opens directly in full
   assert.equal(recreated.route, '/#/stage')
   assert.equal(recreated.options.fullscreen, true)
   assert.equal(recreated.options.activate, false)
+})
+
+test('clicking draw while already on windowed stage does not force fullscreen', () => {
+  const { windows } = setup()
+  const stage = windows.openStage()
+  assert.equal(stage.fullscreen, false)
+
+  // 未处于 PPT 放映时直接点抽奖（触发 setDisplayTarget('stage')）应保持当前窗口大小
+  stage.calls = []
+  windows.setPresentationTarget('stage')
+  assert.equal(stage.fullscreen, false)
+  assert.equal(stage.topmost, false)
+  assert.equal(stage.calls.some(([action, flag]) => action === 'fullscreen' && flag === true), false)
 })
 
 test('window fullscreen syncs data-stage-fullscreen attribute and F key exits native fullscreen cleanly', () => {
@@ -211,4 +225,21 @@ test('window fullscreen syncs data-stage-fullscreen attribute and F key exits na
   assert.equal(stage.fullscreen, false)
   stage.emit('leave-full-screen')
   assert.match(stage.webContents.scripts.at(-1), /data-stage-fullscreen', false/)
+})
+
+test('leave-full-screen clears fullscreen style and topmost even when isFullScreen() lags as true (Electron 44)', () => {
+  const { windows } = setup()
+  const stage = windows.openStage()
+  stage.fullscreen = false
+  // 模拟 Electron 44：enter-full-screen 触发瞬间 isFullScreen() 仍为 false
+  stage.emit('enter-full-screen')
+  assert.equal(stage.topmost, true)
+  assert.match(stage.webContents.scripts.at(-1), /data-stage-fullscreen', true/)
+
+  // 模拟 Electron 44：leave-full-screen 触发瞬间 isFullScreen() 仍滞后为 true
+  stage.fullscreen = true
+  stage.emit('leave-full-screen')
+  assert.equal(stage.topmost, false)
+  assert.match(stage.webContents.scripts.at(-1), /data-stage-fullscreen', false/)
+  assert.match(stage.webContents.scripts.at(-1), /exitFullscreen/)
 })

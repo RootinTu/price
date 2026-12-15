@@ -113,6 +113,11 @@
   border-color: #ffffff24;
   box-shadow: 0 22px 60px #00000066;
 }
+/* 播放奖项动态视频背景时关闭舞台底层毛玻璃，避免 1080p60 视频每帧触发全屏重算模糊导致掉帧 */
+.stage-page.has-bg .arena.has-effect-video {
+  backdrop-filter: none;
+  background: #0a0612;
+}
 
 /* 控制条：实测这里正对照片最亮的一块（浅金 #fdbd80），单独做成一块背板 */
 .stage-page.has-bg .draw-controls {
@@ -1043,7 +1048,7 @@ kbd {
   }
 }
 
-.stage-page.phase-rolling .arena:not(.grand-rolling) {
+.stage-page.phase-rolling .arena:not(.grand-rolling):not(.first-rolling) {
   border-color: #e7c6816b;
   animation: arena-live 1.8s ease-in-out infinite;
 }
@@ -1058,16 +1063,29 @@ kbd {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .stage-page.phase-rolling .arena:not(.grand-rolling) { animation: none; }
+  .stage-page.phase-rolling .arena:not(.grand-rolling):not(.first-rolling) { animation: none; }
 }
 
-/* 特等奖滚动阶段：金色聚光、双层环轨与缓慢扫光。停止后节点立即卸载。 */
+/* ================================================================== */
+/* 特等奖 & 一等奖专属特效（滚动高燃氛围 + 揭晓加冕高潮）                   */
+/* ================================================================== */
+
+/* 特等奖滚动阶段（盛典中国红为主 + 赤金点缀）：舞台双红金追光柱、三层赤金星轨、上升红金星尘 */
 .stage-page .arena.grand-rolling {
-  border-color: #f0cf88a6;
-  box-shadow: inset 0 0 46px #e4b65b17, 0 0 32px #e4b65b24;
+  border-color: #ff4a59d9;
+  box-shadow: inset 0 0 74px #d91c3438, 0 0 54px #e6263d48;
 }
 
-.grand-draw-effects {
+/* 一等奖滚动阶段（璀璨鎏金为主）：香槟金聚光、金轨与上升金尘 */
+.stage-page .arena.first-rolling {
+  border-color: #ffd982cc;
+  box-shadow: inset 0 0 54px #e9b95628, 0 0 40px #e9b95634;
+}
+
+.grand-draw-effects,
+.first-draw-effects,
+.reveal-effects,
+.effect-video-bg-wrap {
   position: absolute;
   inset: 0;
   z-index: 1;
@@ -1075,53 +1093,231 @@ kbd {
   pointer-events: none;
 }
 
+/* 奖项动态视频背景（位于姓名墙下方，自带暗角遮罩确保姓名清晰锐利） */
+.effect-video-bg-wrap {
+  border-radius: inherit;
+  contain: strict;
+  animation: effect-video-fade-in .45s ease-out both;
+}
+.effect-video-bg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  opacity: 1;
+  transform: translateZ(0);
+  will-change: transform;
+}
+.effect-video-scrim {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at center, rgba(10, 7, 18, .12) 0%, rgba(10, 7, 18, .44) 72%, rgba(8, 5, 14, .68) 100%);
+}
+.effect-video-bg-wrap.theme-crimson .effect-video-scrim {
+  background: radial-gradient(ellipse at center, rgba(28, 4, 10, .08) 0%, rgba(22, 4, 10, .38) 72%, rgba(14, 3, 8, .64) 100%);
+}
+
+/* 奖项开奖片头视频（覆盖舞台中央，播完自动淡出，点击可立即跳过） */
+.effect-video-intro-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  overflow: hidden;
+  border-radius: inherit;
+  background: #090612;
+  cursor: pointer;
+  animation: effect-video-fade-in .22s ease-out both;
+}
+.effect-video-intro {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.effect-video-intro-label {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding-bottom: clamp(46px, 9vh, 110px);
+  gap: 8px;
+  pointer-events: none;
+  animation: grand-label-in 1.3s both;
+}
+.effect-video-intro-label strong {
+  font-size: clamp(28px, 3.6vw, 52px);
+  font-weight: 700;
+  letter-spacing: .32em;
+  color: #fff3d2;
+  text-shadow: 0 4px 26px #000000cc, 0 0 28px #f5c35b9e;
+}
+.effect-video-intro-label small {
+  font-size: clamp(12px, 1.05vw, 15px);
+  letter-spacing: .45em;
+  color: #f6dca6;
+  text-shadow: 0 2px 14px #000000cc;
+}
+.effect-video-intro-wrap.theme-crimson .effect-video-intro-label strong {
+  color: #ffe8c8;
+  text-shadow: 0 4px 28px #000000dd, 0 0 32px #ff3348cc;
+}
+.effect-video-intro-wrap.theme-crimson .effect-video-intro-label small {
+  color: #ffc5cb;
+}
+
+@keyframes effect-video-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 .grand-draw-effects::before {
   content: '';
   position: absolute;
-  inset: 8% 12%;
-  background: radial-gradient(ellipse at center, #efc8772e, #b57c2b0d 42%, transparent 72%);
-  animation: grand-glow 2.8s ease-in-out infinite;
+  inset: 3% 6%;
+  background: radial-gradient(ellipse at center, #e6263f48, #9e112529 44%, transparent 74%);
+  animation: grand-glow 2.4s ease-in-out infinite;
 }
 
-.grand-halo {
+.first-draw-effects::before {
+  content: '';
+  position: absolute;
+  inset: 6% 10%;
+  background: radial-gradient(ellipse at center, #f5cd743d, #c484261a 44%, transparent 74%);
+  animation: grand-glow 2.7s ease-in-out infinite;
+}
+
+/* 舞台顶部双追光灯柱 */
+.grand-beam {
+  position: absolute;
+  top: -18%;
+  width: 28%;
+  height: 145%;
+  transform-origin: top center;
+  background: linear-gradient(180deg, #ff51604a 0%, #d91f3622 48%, transparent 88%);
+  filter: blur(10px);
+}
+.grand-beam.beam-left { left: 16%; animation: grand-beam-left 5.4s ease-in-out infinite; }
+.grand-beam.beam-right { right: 16%; animation: grand-beam-right 5.4s ease-in-out infinite; }
+
+.first-beam {
+  position: absolute;
+  top: -15%;
+  left: 36%;
+  width: 28%;
+  height: 135%;
+  transform-origin: top center;
+  background: linear-gradient(180deg, #ffe7aa38 0%, #f0bd5e18 52%, transparent 88%);
+  filter: blur(12px);
+  animation: first-beam-sway 6.2s ease-in-out infinite;
+}
+
+.grand-halo,
+.first-halo {
   position: absolute;
   left: 50%;
   top: 50%;
   aspect-ratio: 1;
   border-radius: 50%;
-  border: 1px solid #f0d18a75;
-  box-shadow: 0 0 26px #e3b86422, inset 0 0 24px #e3b86418;
+}
+
+.grand-halo {
+  border: 1px solid #ff5c6c94;
+  box-shadow: 0 0 34px #e8263f3c, inset 0 0 30px #e8263f24;
 }
 
 .grand-halo::before,
 .grand-halo::after {
   content: '✦';
   position: absolute;
-  color: #ffe2a2;
-  text-shadow: 0 0 14px #f5c776;
-  font-size: 18px;
+  color: #ff9c8a;
+  text-shadow: 0 0 16px #ff3b4d, 0 0 28px #ffd27a88;
+  font-size: 19px;
   line-height: 1;
 }
 
 .grand-halo::before { top: -10px; left: calc(50% - 9px); }
 .grand-halo::after { bottom: -10px; left: calc(50% - 9px); }
-.grand-halo-outer { width: clamp(260px, 36vw, 540px); animation: grand-orbit 10s linear infinite; }
-.grand-halo-inner { width: clamp(190px, 26vw, 390px); border-style: dashed; border-color: #f0d18a50; animation: grand-orbit-reverse 7s linear infinite; }
+.grand-halo-outer { width: clamp(280px, 38vw, 560px); animation: grand-orbit 9s linear infinite; }
+.grand-halo-inner { width: clamp(210px, 28vw, 420px); border-style: dashed; border-color: #ff917673; animation: grand-orbit-reverse 6.5s linear infinite; }
 .grand-halo-inner::before,
-.grand-halo-inner::after { font-size: 12px; left: calc(50% - 6px); }
+.grand-halo-inner::after { font-size: 13px; left: calc(50% - 6px); }
+.grand-halo-core { width: clamp(145px, 18vw, 270px); border-color: #ff5d6b5e; box-shadow: 0 0 46px #e6263f48; animation: grand-orbit 14s linear infinite; }
+.grand-halo-core::before,
+.grand-halo-core::after { content: none; }
 
-.grand-sweep {
+.first-halo {
+  border: 1px solid #f5d68f7a;
+  box-shadow: 0 0 28px #e8ba5f2a, inset 0 0 24px #e8ba5f1a;
+}
+.first-halo::before {
+  content: '✦';
+  position: absolute;
+  top: -8px;
+  left: calc(50% - 7px);
+  color: #ffe8b0;
+  text-shadow: 0 0 14px #f7c768;
+  font-size: 15px;
+  line-height: 1;
+}
+.first-halo-outer { width: clamp(250px, 33vw, 490px); animation: grand-orbit 12s linear infinite; }
+.first-halo-inner { width: clamp(180px, 24vw, 350px); border-style: dashed; border-color: #f4d38958; animation: grand-orbit-reverse 9s linear infinite; }
+.first-halo-inner::before { content: none; }
+
+.grand-sweep,
+.first-sweep {
   position: absolute;
   top: -20%;
   bottom: -20%;
   left: -45%;
-  width: 32%;
+  width: 34%;
   transform: skewX(-22deg);
-  background: linear-gradient(90deg, transparent, #ffdfa71a 50%, transparent);
-  animation: grand-sweep 3.8s ease-in-out infinite;
+}
+.grand-sweep {
+  background: linear-gradient(90deg, transparent, #ff4b5c2c 48%, #ffd2801a 60%, transparent);
+  animation: grand-sweep 3.2s ease-in-out infinite;
+}
+.first-sweep {
+  background: linear-gradient(90deg, transparent, #ffe3aa24 50%, transparent);
+  animation: grand-sweep 4.0s ease-in-out infinite;
 }
 
-/* 开抽短片：八道流星汇入中央光门，随后淡出露出实时滚动名单。 */
+/* 舞台上升星尘粒子 */
+.tier-sparks { position: absolute; inset: 0; }
+.tier-sparks i {
+  position: absolute;
+  bottom: -6%;
+  left: var(--x, 50%);
+  width: var(--s, 4px);
+  height: var(--s, 4px);
+  border-radius: 50%;
+  background: #ffefc2;
+  box-shadow: 0 0 10px #ffd278, 0 0 20px #f3b54980;
+  animation: tier-spark-rise var(--dur, 3.6s) var(--delay, 0s) linear infinite;
+}
+.grand-draw-effects .tier-sparks i {
+  background: #ffb39c;
+  box-shadow: 0 0 11px #ff3b4d, 0 0 22px #e61e3499;
+}
+.grand-draw-effects .tier-sparks i:nth-child(3n) {
+  background: #ffe7a8;
+  box-shadow: 0 0 10px #ffcf6b, 0 0 20px #ff3b4d88;
+}
+.tier-sparks i:nth-child(1) { --x: 10%; --s: 4px; --dur: 3.4s; --delay: 0s; }
+.tier-sparks i:nth-child(2) { --x: 18%; --s: 3px; --dur: 4.1s; --delay: .7s; }
+.tier-sparks i:nth-child(3) { --x: 27%; --s: 5px; --dur: 3.2s; --delay: 1.4s; }
+.tier-sparks i:nth-child(4) { --x: 36%; --s: 3px; --dur: 3.9s; --delay: .3s; }
+.tier-sparks i:nth-child(5) { --x: 45%; --s: 4px; --dur: 3.5s; --delay: 1.9s; }
+.tier-sparks i:nth-child(6) { --x: 54%; --s: 5px; --dur: 3.1s; --delay: .9s; }
+.tier-sparks i:nth-child(7) { --x: 63%; --s: 3px; --dur: 4.2s; --delay: 2.2s; }
+.tier-sparks i:nth-child(8) { --x: 72%; --s: 4px; --dur: 3.6s; --delay: .4s; }
+.tier-sparks i:nth-child(9) { --x: 80%; --s: 5px; --dur: 3.3s; --delay: 1.6s; }
+.tier-sparks i:nth-child(10) { --x: 88%; --s: 3px; --dur: 4.0s; --delay: 1.1s; }
+.tier-sparks i:nth-child(11) { --x: 22%; --s: 4px; --dur: 3.8s; --delay: 2.5s; }
+.tier-sparks i:nth-child(12) { --x: 76%; --s: 4px; --dur: 3.5s; --delay: 2.8s; }
+
+/* 特等奖开抽短片（盛典中国红为主）：十二道绯红赤金流星汇入红金光门，2.65s 后淡出 */
 .grand-intro {
   position: absolute;
   inset: 0;
@@ -1133,9 +1329,9 @@ kbd {
   justify-content: center;
   pointer-events: none;
   background:
-    radial-gradient(circle at center, #c8913c70 0, #4f2a43ba 28%, #0d0817f5 76%),
-    #0d0817;
-  animation: grand-intro-veil 3.1s both;
+    radial-gradient(circle at center, #c81b33a8 0, #5e0d1dd9 30%, #16050af7 78%),
+    #14050a;
+  animation: grand-intro-veil 2.65s both;
 }
 
 .grand-intro::before,
@@ -1144,59 +1340,63 @@ kbd {
   position: absolute;
   left: 50%;
   top: 47%;
-  width: min(80vw, 900px);
+  width: min(82vw, 940px);
   aspect-ratio: 1;
   border-radius: 50%;
   transform: translate(-50%, -50%);
-  border: 1px solid #f8d9996b;
-  box-shadow: 0 0 72px #e5b96a4d, inset 0 0 90px #e5b96a27;
-  animation: grand-shockwave 2.5s .35s both;
+  border: 1.5px solid #ff5b6c94;
+  box-shadow: 0 0 88px #e51d3670, inset 0 0 96px #e51d3638;
+  animation: grand-shockwave 2.2s .25s both;
 }
 
-.grand-intro::after { animation-delay: .75s; }
+.grand-intro::after { animation-delay: .6s; }
 
 .grand-comet-field { position: absolute; inset: 0; }
 .grand-comet-field i {
   position: absolute;
   left: 50%;
   top: 47%;
-  width: clamp(170px, 26vw, 400px);
+  width: clamp(180px, 28vw, 420px);
   height: 2px;
   transform-origin: left center;
-  background: linear-gradient(90deg, #fff9dd, #ffdc91 15%, #dfa9588c 55%, transparent);
-  filter: drop-shadow(0 0 6px #ffd281);
-  animation: grand-comet 1.55s cubic-bezier(.12,.72,.22,1) both;
+  background: linear-gradient(90deg, #fff2e8, #ff6b6b 18%, #e01a3499 58%, transparent);
+  filter: drop-shadow(0 0 8px #ff3b4d);
+  animation: grand-comet 1.35s cubic-bezier(.12,.72,.22,1) both;
 }
-.grand-comet-field i:nth-child(1) { --angle: 0deg; --delay: .08s; }
-.grand-comet-field i:nth-child(2) { --angle: 45deg; --delay: .24s; }
-.grand-comet-field i:nth-child(3) { --angle: 90deg; --delay: .12s; }
-.grand-comet-field i:nth-child(4) { --angle: 135deg; --delay: .32s; }
-.grand-comet-field i:nth-child(5) { --angle: 180deg; --delay: .18s; }
-.grand-comet-field i:nth-child(6) { --angle: 225deg; --delay: .38s; }
-.grand-comet-field i:nth-child(7) { --angle: 270deg; --delay: .28s; }
-.grand-comet-field i:nth-child(8) { --angle: 315deg; --delay: .04s; }
+.grand-comet-field i:nth-child(1) { --angle: 0deg; --delay: .04s; }
+.grand-comet-field i:nth-child(2) { --angle: 30deg; --delay: .18s; }
+.grand-comet-field i:nth-child(3) { --angle: 60deg; --delay: .08s; }
+.grand-comet-field i:nth-child(4) { --angle: 90deg; --delay: .22s; }
+.grand-comet-field i:nth-child(5) { --angle: 120deg; --delay: .12s; }
+.grand-comet-field i:nth-child(6) { --angle: 150deg; --delay: .28s; }
+.grand-comet-field i:nth-child(7) { --angle: 180deg; --delay: .06s; }
+.grand-comet-field i:nth-child(8) { --angle: 210deg; --delay: .24s; }
+.grand-comet-field i:nth-child(9) { --angle: 240deg; --delay: .14s; }
+.grand-comet-field i:nth-child(10) { --angle: 270deg; --delay: .30s; }
+.grand-comet-field i:nth-child(11) { --angle: 300deg; --delay: .10s; }
+.grand-comet-field i:nth-child(12) { --angle: 330deg; --delay: .20s; }
 .grand-comet-field i { animation-delay: var(--delay); }
 
 .grand-gate {
   position: relative;
   z-index: 1;
-  width: clamp(170px, 20vw, 290px);
+  width: clamp(175px, 20vw, 296px);
   aspect-ratio: 1;
   display: grid;
   place-items: center;
   border-radius: 50%;
-  border: 2px solid #ffe8b6;
-  background: radial-gradient(circle, #fff6d9 0 5%, #f7d89c 6% 12%, #d4984f78 28%, #f7d89c13 64%, transparent 65%);
-  box-shadow: 0 0 0 12px #f8d9951c, 0 0 0 30px #f8d9950d, 0 0 90px #f8d995a3, inset 0 0 42px #fff4d2a1;
-  animation: grand-gate-open 2.5s cubic-bezier(.18,.8,.2,1) both;
+  border: 2px solid #ff7d7d;
+  background: radial-gradient(circle, #fff3e6 0 5%, #ff8278 6% 14%, #c918308f 32%, #ff57681a 64%, transparent 65%);
+  box-shadow: 0 0 0 12px #ff3b4d2b, 0 0 0 32px #ff3b4d12, 0 0 112px #e61e34cc, inset 0 0 50px #ff9688a8;
+  animation: grand-gate-open 2.2s cubic-bezier(.18,.8,.2,1) both;
 }
 
 .grand-gate span {
-  color: #fff9df;
-  font-size: clamp(80px, 10vw, 150px);
+  color: #fff6e8;
+  font-size: clamp(82px, 10vw, 152px);
   line-height: 1;
-  text-shadow: 0 0 18px #fff2bd, 0 0 55px #f5bd57;
-  animation: grand-star-burst 2.4s both;
+  text-shadow: 0 0 22px #ffd89b, 0 0 64px #ff2e46;
+  animation: grand-star-burst 2.1s both;
 }
 
 .grand-intro-label {
@@ -1205,19 +1405,208 @@ kbd {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
-  margin-top: 34px;
-  color: #fff2d0;
+  gap: 6px;
+  margin-top: 32px;
+  color: #fff0e4;
   letter-spacing: .35em;
-  text-shadow: 0 2px 18px #dba54f;
-  animation: grand-label-in 2.6s both;
+  text-shadow: 0 2px 24px #e61e34;
+  animation: grand-label-in 2.25s both;
 }
-.grand-intro-label strong { font-size: clamp(24px, 3vw, 42px); font-weight: 600; }
-.grand-intro-label small { font-size: clamp(11px, 1vw, 14px); letter-spacing: .45em; }
+.grand-intro-label strong { font-size: clamp(26px, 3.2vw, 46px); font-weight: 700; color: #ffe4b5; }
+.grand-intro-label small { font-size: clamp(11px, 1vw, 14px); letter-spacing: .45em; color: #ffbfc6; }
+
+/* 一等奖开抽光幕（璀璨金色为主）：1.65s 节奏利落，黄金星徽闪耀开场 */
+.first-intro {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at center, #d89b3b75 0, #4d3519c2 32%, #0f0c18f2 78%),
+    #0f0c18;
+  animation: grand-intro-veil 1.65s both;
+}
+
+.first-ray-field { position: absolute; inset: 0; }
+.first-ray-field i {
+  position: absolute;
+  left: 50%;
+  top: 47%;
+  width: clamp(150px, 22vw, 340px);
+  height: 2px;
+  transform-origin: left center;
+  background: linear-gradient(90deg, #fffbe4, #ffe093 22%, #dfa64b80 62%, transparent);
+  filter: drop-shadow(0 0 6px #ffd478);
+  animation: grand-comet 1.05s cubic-bezier(.16,.74,.24,1) both;
+}
+.first-ray-field i:nth-child(1) { --angle: 0deg; --delay: .04s; }
+.first-ray-field i:nth-child(2) { --angle: 60deg; --delay: .12s; }
+.first-ray-field i:nth-child(3) { --angle: 120deg; --delay: .08s; }
+.first-ray-field i:nth-child(4) { --angle: 180deg; --delay: .16s; }
+.first-ray-field i:nth-child(5) { --angle: 240deg; --delay: .06s; }
+.first-ray-field i:nth-child(6) { --angle: 300deg; --delay: .14s; }
+.first-ray-field i { animation-delay: var(--delay); }
+
+.first-crest {
+  position: relative;
+  z-index: 1;
+  width: clamp(132px, 15vw, 220px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 2px solid #ffe7ab;
+  background: radial-gradient(circle, #fff8de38 0%, #dda1424f 45%, transparent 72%);
+  box-shadow: 0 0 0 10px #f5cf7820, 0 0 72px #f2be578c, inset 0 0 36px #fff0c27a;
+  animation: grand-gate-open 1.45s cubic-bezier(.18,.8,.2,1) both;
+}
+.first-crest span {
+  color: #fffbe0;
+  font-size: clamp(56px, 6.8vw, 102px);
+  line-height: 1;
+  text-shadow: 0 0 18px #fff0b8, 0 0 48px #f5bd57;
+  animation: grand-star-burst 1.35s both;
+}
+.first-intro-label {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  margin-top: 24px;
+  color: #fff3d2;
+  letter-spacing: .32em;
+  text-shadow: 0 2px 18px #dba54f;
+  animation: grand-label-in 1.45s both;
+}
+.first-intro-label strong { font-size: clamp(22px, 2.6vw, 38px); font-weight: 700; }
+.first-intro-label small { font-size: clamp(11px, .95vw, 13px); letter-spacing: .4em; color: #f6dca6; }
+
+/* 揭晓高潮特效（特等奖：炽热中国红 + 赤金；一等奖：璀璨香槟金） */
+.stage-page .arena.grand-done {
+  border-color: #ff5464e0;
+  box-shadow: inset 0 0 82px #d91c343d, 0 0 60px #e6223a4d;
+}
+.stage-page .arena.first-done {
+  border-color: #ffe094d4;
+  box-shadow: inset 0 0 58px #ebb9522a, 0 0 44px #ebb95238;
+}
+
+.reveal-flash {
+  position: absolute;
+  inset: 0;
+  animation: reveal-flash 0.85s ease-out both;
+}
+.reveal-grand .reveal-flash {
+  background: radial-gradient(circle at center, #ffe9d685 0%, #e8223a48 36%, transparent 74%);
+}
+.reveal-first .reveal-flash {
+  background: radial-gradient(circle at center, #fff7db75 0%, #f5c96a30 40%, transparent 72%);
+}
+
+.reveal-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(74vw, 860px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  transform: translate(-50%, -50%) scale(0.08);
+  opacity: 0;
+  animation: reveal-ring-expand 1.55s cubic-bezier(.16,.84,.28,1) both;
+}
+.reveal-grand .reveal-ring {
+  border: 2px solid #ff5768a8;
+  box-shadow: 0 0 46px #e61e3470, inset 0 0 44px #e61e3438;
+}
+.reveal-first .reveal-ring {
+  border: 1.5px solid #ffe0998c;
+  box-shadow: 0 0 34px #f5c55f52, inset 0 0 30px #f5c55f24;
+}
+.reveal-ring.ring-1 { animation-delay: 0s; }
+.reveal-ring.ring-2 { animation-delay: .22s; }
+.reveal-ring.ring-3 { animation-delay: .46s; }
+
+.reveal-crown-orbit {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: clamp(290px, 38vw, 540px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1px dashed #ff687675;
+  box-shadow: 0 0 72px #e61e343a, inset 0 0 60px #e61e3424;
+  animation: grand-orbit 16s linear infinite;
+}
+.reveal-crown-orbit::before,
+.reveal-crown-orbit::after {
+  content: '✦';
+  position: absolute;
+  color: #ff9c8a;
+  text-shadow: 0 0 14px #ff3b4d, 0 0 26px #ffd27a99;
+  font-size: 16px;
+}
+.reveal-crown-orbit::before { top: -9px; left: calc(50% - 8px); }
+.reveal-crown-orbit::after { bottom: -9px; left: calc(50% - 8px); }
+
+/* 中奖者专属加冕卡片样式 */
+.stage-page .arena.grand-done .prize-caption,
+.stage-page .arena.grand-rolling .prize-caption {
+  color: #ffdcd6;
+  text-shadow: 0 0 26px #ff3b4dc4;
+}
+.stage-page .arena.first-done .prize-caption,
+.stage-page .arena.first-rolling .prize-caption {
+  color: #fff2cc;
+  text-shadow: 0 0 24px #f3c669b0;
+}
+
+.stage-page .arena.grand-done .name-wall.winners .person {
+  position: relative;
+}
+.stage-page .arena.grand-done .name-wall.winners .person::before {
+  content: '✦';
+  position: absolute;
+  top: -26px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #ff9a8a;
+  font-size: 22px;
+  text-shadow: 0 0 18px #ff2e46, 0 0 36px #ffcf6b99;
+  animation: crown-float 2.2s ease-in-out infinite;
+  pointer-events: none;
+}
+.stage-page .arena.grand-done .name-wall.winners .avatar {
+  border-color: #ff6975;
+  box-shadow: 0 0 0 6px #e61e3438, 0 0 52px #ff3348ad, inset 0 0 28px #ff7b7b40;
+  animation: grand-avatar 2.1s ease-in-out infinite;
+}
+.stage-page .arena.first-done .name-wall.winners .avatar {
+  border-color: #ffe7a6;
+  box-shadow: 0 0 0 5px #f3c4622b, 0 0 42px #f3c46292, inset 0 0 22px #ffe8a634;
+  animation: first-avatar 2.2s ease-in-out infinite;
+}
+
+.stage-page .grand-rolling .name-wall.rolling .avatar {
+  border-color: #ff6d79;
+  box-shadow: 0 0 0 5px #e61e342e, 0 0 42px #ff33488c, inset 0 0 24px #ff707b33;
+  animation: grand-avatar 1.8s ease-in-out infinite;
+}
+.stage-page .first-rolling .name-wall.rolling .avatar {
+  border-color: #ffe3a1;
+  box-shadow: 0 0 0 4px #e7bb6b24, 0 0 36px #e7bb6b78, inset 0 0 20px #ffe3a12c;
+  animation: first-avatar 2.0s ease-in-out infinite;
+}
 
 @keyframes grand-intro-veil {
   0% { opacity: 0; visibility: visible; }
-  10%, 78% { opacity: 1; visibility: visible; }
+  10%, 76% { opacity: 1; visibility: visible; }
   100% { opacity: 0; visibility: hidden; }
 }
 @keyframes grand-shockwave {
@@ -1243,53 +1632,87 @@ kbd {
   100% { opacity: 1; transform: scale(1) rotate(30deg); }
 }
 @keyframes grand-label-in {
-  0%, 30% { opacity: 0; transform: translateY(20px); }
-  55%, 100% { opacity: 1; transform: translateY(0); }
+  0%, 26% { opacity: 0; transform: translateY(20px); }
+  52%, 100% { opacity: 1; transform: translateY(0); }
 }
-
-.stage-page .grand-rolling .prize-caption {
-  color: #fff0c8;
-  text-shadow: 0 0 22px #f1c9769c;
-}
-
-.stage-page .grand-rolling .name-wall.rolling .avatar {
-  border-color: #ffe3a1;
-  box-shadow: 0 0 0 5px #e7bb6b22, 0 0 38px #e7bb6b78, inset 0 0 22px #e7bb6b2e;
-  animation: grand-avatar 1.9s ease-in-out infinite;
-}
-
 @keyframes grand-glow {
-  0%, 100% { opacity: .55; transform: scale(.94); }
-  50% { opacity: 1; transform: scale(1.06); }
+  0%, 100% { opacity: .58; transform: scale(.94); }
+  50% { opacity: 1; transform: scale(1.07); }
 }
-
+@keyframes grand-beam-left {
+  0%, 100% { transform: rotate(-18deg); opacity: .55; }
+  50% { transform: rotate(10deg); opacity: .95; }
+}
+@keyframes grand-beam-right {
+  0%, 100% { transform: rotate(18deg); opacity: .55; }
+  50% { transform: rotate(-10deg); opacity: .95; }
+}
+@keyframes first-beam-sway {
+  0%, 100% { transform: rotate(-9deg); opacity: .45; }
+  50% { transform: rotate(9deg); opacity: .82; }
+}
+@keyframes tier-spark-rise {
+  0% { transform: translateY(0) scale(.6); opacity: 0; }
+  15% { opacity: .9; }
+  80% { opacity: .65; }
+  100% { transform: translateY(-86vh) scale(1.1); opacity: 0; }
+}
+@keyframes reveal-flash {
+  0% { opacity: 0; }
+  18% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes reveal-ring-expand {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(.08); }
+  22% { opacity: .92; }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.38); }
+}
+@keyframes crown-float {
+  0%, 100% { transform: translateX(-50%) translateY(0) scale(1); }
+  50% { transform: translateX(-50%) translateY(-5px) scale(1.12); }
+}
 @keyframes grand-orbit {
   from { transform: translate(-50%, -50%) rotate(0deg); }
   to { transform: translate(-50%, -50%) rotate(360deg); }
 }
-
 @keyframes grand-orbit-reverse {
   from { transform: translate(-50%, -50%) rotate(360deg); }
   to { transform: translate(-50%, -50%) rotate(0deg); }
 }
-
 @keyframes grand-sweep {
   0%, 22% { left: -45%; opacity: 0; }
   35% { opacity: 1; }
   72%, 100% { left: 125%; opacity: 0; }
 }
-
 @keyframes grand-avatar {
-  0%, 100% { box-shadow: 0 0 0 4px #e7bb6b1a, 0 0 28px #e7bb6b55, inset 0 0 18px #e7bb6b1f; }
-  50% { box-shadow: 0 0 0 10px #e7bb6b13, 0 0 52px #e7bb6b9c, inset 0 0 26px #e7bb6b3d; }
+  0%, 100% { box-shadow: 0 0 0 4px #e61e342b, 0 0 34px #ff2e4678, inset 0 0 20px #ff6e7b2b; }
+  50% { box-shadow: 0 0 0 12px #ff334828, 0 0 62px #ff3348cc, inset 0 0 30px #ff8a804d; }
+}
+@keyframes first-avatar {
+  0%, 100% { box-shadow: 0 0 0 4px #e7bb6b1f, 0 0 30px #e7bb6b66, inset 0 0 18px #e7bb6b24; }
+  50% { box-shadow: 0 0 0 10px #f3c46224, 0 0 54px #f5c768b0, inset 0 0 26px #ffe7a640; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .grand-draw-effects::before,
+  .first-draw-effects::before,
+  .grand-beam,
+  .first-beam,
   .grand-halo,
+  .first-halo,
   .grand-sweep,
-  .stage-page .grand-rolling .name-wall.rolling .avatar { animation: none; }
-  .grand-intro { display: none; }
+  .first-sweep,
+  .tier-sparks i,
+  .reveal-flash,
+  .reveal-ring,
+  .reveal-crown-orbit,
+  .stage-page .arena.grand-done .name-wall.winners .person::before,
+  .stage-page .arena.grand-done .name-wall.winners .avatar,
+  .stage-page .arena.first-done .name-wall.winners .avatar,
+  .stage-page .grand-rolling .name-wall.rolling .avatar,
+  .stage-page .first-rolling .name-wall.rolling .avatar { animation: none; }
+  .grand-intro,
+  .first-intro { display: none; }
 }
 
 @media (max-width: 1080px) {

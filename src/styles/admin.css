@@ -172,19 +172,23 @@
 
 /* 奖项编辑行 -------------------------------------------------------- */
 
-.prize-row {
-  display: grid;
-  /* 奖项名称 / 奖品说明 / 奖品数量 / 最大抽出量 / 已抽统计 / 删除 */
-  grid-template-columns: 1.1fr 1.5fr 96px 100px 92px auto;
-  gap: 12px;
-  align-items: end;
+.prize-row-wrap {
   border-bottom: 1px solid var(--line);
   padding: 4px 0 16px;
   margin-bottom: 16px;
 }
 
-.prize-row:last-of-type {
+.prize-row-wrap:last-of-type {
   border-bottom: 0;
+  margin-bottom: 0;
+}
+
+.prize-row {
+  display: grid;
+  /* 奖项名称 / 奖品说明 / 奖品数量 / 最大抽出量 / 已抽统计 / 操作按钮 */
+  grid-template-columns: 1.05fr 1.4fr 92px 96px 84px auto;
+  gap: 12px;
+  align-items: end;
 }
 
 .prize-row .field {
@@ -197,6 +201,173 @@
   padding-bottom: 10px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+.prize-row-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 4px;
+}
+
+.prize-effect-panel {
+  margin-top: 12px;
+  padding: 14px;
+  border: 1px solid #e4bf7938;
+  border-radius: 10px;
+  background: #00000024;
+  display: grid;
+  gap: 12px;
+}
+
+.prize-effect-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.prize-effect-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #f9e7c5;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.prize-effect-toggle input,
+.prize-effect-mute input {
+  width: 15px;
+  height: 15px;
+  accent-color: #e5bb70;
+}
+
+.prize-effect-theme {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.prize-effect-panel .chip {
+  padding: 5px 11px;
+  border: 1px solid #e4bf7938;
+  border-radius: 999px;
+  background: transparent;
+  color: #d8c6a6;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.prize-effect-panel .chip.on {
+  border-color: #e4bf79b0;
+  background: #e4bf7924;
+  color: #fbe8c4;
+}
+
+.prize-effect-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 900px) {
+  .prize-effect-grid { grid-template-columns: 1fr; }
+}
+
+.prize-effect-card {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #ffffff16;
+  border-radius: 9px;
+  background: #ffffff05;
+  align-content: start;
+}
+
+.prize-effect-card-head {
+  display: grid;
+  gap: 3px;
+}
+
+.prize-effect-card-head strong {
+  font-size: 13px;
+  color: #f5dfb4;
+}
+
+.prize-effect-card-head small {
+  font-size: 12px;
+  color: var(--muted-dim);
+}
+
+.prize-effect-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.prize-effect-upload {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.prize-video-name {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: #e6d2ad;
+}
+
+.prize-video-preview {
+  position: relative;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid #ffffff1c;
+  background: #0a0714;
+  aspect-ratio: 16 / 9;
+  max-height: 150px;
+}
+
+.prize-video-preview video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.prize-video-preview span {
+  position: absolute;
+  left: 8px;
+  bottom: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #00000088;
+  color: #f5dfb4;
+  font-size: 11px;
+}
+
+.prize-video-preview.empty {
+  display: grid;
+  place-items: center;
+  color: var(--muted-dim);
+  font-size: 12px;
+}
+
+.prize-effect-mute {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
 }
 
 /* 滑杆行 ------------------------------------------------------------ */

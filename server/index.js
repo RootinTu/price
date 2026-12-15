@@ -9,6 +9,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { handleApi } from './api.js'
+import { sendBufferWithRange } from './http.js'
 import { ensureData, clearActiveFlowCue, DATA_DIR } from './store.js'
 import { buildRemoteInfo, setServerBinding } from './remote.js'
 
@@ -28,6 +29,8 @@ const MIME = {
   '.webp': 'image/webp',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
 }
 
 function serveStatic(req, res) {
@@ -60,12 +63,10 @@ function serveStatic(req, res) {
   const ext = path.extname(full).toLowerCase()
   const isHashed = /-[A-Za-z0-9_]{8,}\.(js|css)$/.test(full)
   const data = fs.readFileSync(full)
-  res.writeHead(200, {
-    'Content-Type': MIME[ext] || 'application/octet-stream',
-    'Content-Length': data.length,
-    'Cache-Control': isHashed ? 'public, max-age=31536000, immutable' : 'no-cache',
-  })
-  res.end(data)
+  const cache = isHashed || ext === '.webm' || ext === '.mp4'
+    ? 'public, max-age=31536000, immutable'
+    : 'no-cache'
+  sendBufferWithRange(req, res, data, MIME[ext] || 'application/octet-stream', cache)
 }
 
 export function startServer({ port = DEFAULT_PORT, host } = {}) {

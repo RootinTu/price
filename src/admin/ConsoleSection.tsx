@@ -5,7 +5,7 @@ import { useLive } from '../store/live'
 import { useStorage } from '../lib/persist'
 import { setDisplayTarget } from '../lib/api'
 import { usePool, useEffectiveBatch, useUsedCounts, useCurrentPrize } from '../hooks/useLottery'
-import { deptGroups } from '../lib/draw'
+import { analyzeDeptDrawStrategy, isBoostEligiblePrize } from '../lib/draw'
 import { SFX_LABELS, playSfx } from '../lib/audio'
 import { toast } from '../components/Toast'
 import { ConfirmDialog } from '../components/ConfirmDialog'
@@ -16,6 +16,7 @@ const SFX_ORDER: SfxKey[] = ['chime', 'bell', 'fanfare', 'drumroll']
 
 export function ConsoleSection() {
   const prizes = useStore((s) => s.prizes)
+  const people = useStore((s) => s.people)
   const batch = useStore((s) => s.batch)
   const stepBatch = useStore((s) => s.stepBatch)
   const updateDraw = useStore((s) => s.updateDraw)
@@ -29,8 +30,20 @@ export function ConsoleSection() {
   const prize = useCurrentPrize()
   const effective = useEffectiveBatch()
   const usedCounts = useUsedCounts()
-  /** 抽奖池里有多少个部门 —— 本轮保底是否生效，取决于它和名额的大小关系 */
-  const deptCount = useMemo(() => deptGroups(pool).size, [pool])
+  /** 当前这一轮的部门保底 / 一至四等奖提权策略（特等奖纯随机） */
+  const isBoostPrize = useMemo(() => isBoostEligiblePrize(prizes, prize.id), [prizes, prize.id])
+  const deptStrategy = useMemo(
+    () =>
+      analyzeDeptDrawStrategy({
+        pool,
+        allPeople: people,
+        records,
+        effective,
+        enabled: draw.deptCoverage,
+        isBoostPrize,
+      }),
+    [pool, people, records, effective, draw.deptCoverage, isBoostPrize],
+  )
 
   const phase = useLive((s) => s.snapshot.phase)
   const winners = useLive((s) => s.snapshot.winners)
@@ -155,11 +168,15 @@ export function ConsoleSection() {
           <p style={{ fontSize: 12, color: 'var(--muted-dim)', marginTop: 12 }}>{capReason}</p>
         )}
 
-        {draw.deptCoverage && deptCount > 0 && effective > 0 && (
+        {deptStrategy.mode !== 'off' && (
           <p style={{ fontSize: 12, color: 'var(--muted-dim)', marginTop: capReason ? 6 : 12 }}>
-            {effective >= deptCount
-              ? `部门保底已生效：本轮 ${effective} 个名额 ≥ ${deptCount} 个部门，每个部门至少 1 人中奖`
-              : `本轮 ${effective} 个名额 < ${deptCount} 个部门，部门保底不生效（全随机）`}
+            {deptStrategy.mode === 'coverage'
+              ? deptStrategy.smallDeptNames.length > 0
+                ? `部门保底已生效：本轮 ${effective} 名额 ≥ ${deptStrategy.groupCount} 个分组（含 ${deptStrategy.smallDeptNames.length} 个不满 5 人小部门合并为 1 组），每组至少 1 人中奖`
+                : `部门保底已生效：本轮 ${effective} 个名额 ≥ ${deptStrategy.groupCount} 个部门，每个部门至少 1 人中奖`
+              : deptStrategy.mode === 'top4-boost'
+                ? `一至四等奖倾斜已生效：当前中奖最少的 4 个分组（${deptStrategy.boostedGroupLabels.join('、')}）中奖概率提升 ${deptStrategy.boostMultiplier} 倍`
+                : `本轮 ${effective} 个名额 < ${deptStrategy.groupCount} 个保底分组，将全随机抽取`}
           </p>
         )}
 

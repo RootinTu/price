@@ -64,7 +64,7 @@ export function DrawSection() {
           <Switch
             checked={draw.deptCoverage}
             onChange={(v) => updateDraw({ deptCoverage: v })}
-            label="部门保底（每个部门至少 1 人中奖）"
+            label="部门保底与一至四等奖平衡提权"
           />
           <Switch
             checked={draw.confetti}
@@ -82,10 +82,12 @@ export function DrawSection() {
           className="hint"
           style={{ fontSize: 12.5, color: 'var(--muted-dim)', marginTop: 14, lineHeight: 1.7 }}
         >
-          <b style={{ color: 'var(--gold)' }}>部门保底</b>
-          ：本轮名额 ≥ 抽奖池中的部门数时，先给每个部门各留 1 个名额，剩余名额再在全体里随机，
-          保证每个科室都有人上台。名额不够覆盖所有部门时保底自动失效、退回纯随机
-          —— 那种情况下按部门均分反而会把大科室每个人的中奖率压低。
+          <b style={{ color: 'var(--gold)' }}>部门保底与平衡规则</b>
+          ：名单中人数少于 5 人的小部门会自动拼凑为 1 个「小部门联合组」参与保底（避免两三人的小科室前几轮几乎必中、失去争夺大奖的机会）。
+          本轮名额 ≥ 合并后分组数时，每组先保底 1 人再全体随机；
+          抽到<b style={{ color: 'var(--gold)' }}>一、二、三、四等奖</b>且名额不足全覆盖时，
+          会自动统计整场累计中奖人数最少的 4 个分组，将其成员的中奖概率提升为 2 倍；
+          <b style={{ color: 'var(--gold)' }}>特等奖</b>始终保持纯随机不提权。
         </p>
       </Section>
     </>

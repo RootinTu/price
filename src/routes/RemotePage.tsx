@@ -5,7 +5,7 @@ import { flushPersistenceNow, hydrate, reloadFromSource, useStorage } from '../l
 import { authenticateRemote, extractUrlToken, fetchHealth, setDisplayTarget, setStoredRemoteToken } from '../lib/api'
 import { useCurrentPrize, useEffectiveBatch, usePool, useUsedCounts } from '../hooks/useLottery'
 import { useFlowController } from '../hooks/useFlowController'
-import { deptGroups } from '../lib/draw'
+import { analyzeDeptDrawStrategy, isBoostEligiblePrize } from '../lib/draw'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { toast, toastError } from '../components/Toast'
 import { RemoteAuthGate, type RemoteAuthState } from '../remote/RemoteAuthGate'
@@ -105,6 +105,8 @@ function RemoteController() {
 
   const prizes = useStore((s) => s.prizes)
   const batch = useStore((s) => s.batch)
+  const people = useStore((s) => s.people)
+  const records = useStore((s) => s.records)
   const draw = useStore((s) => s.draw)
   const selectedPrizeId = useStore((s) => s.selectedPrizeId)
   const setSelectedPrize = useStore((s) => s.setSelectedPrize)
@@ -115,7 +117,19 @@ function RemoteController() {
   const prize = useCurrentPrize()
   const effective = useEffectiveBatch()
   const usedCounts = useUsedCounts()
-  const deptCount = useMemo(() => deptGroups(pool).size, [pool])
+  const isBoostPrize = useMemo(() => isBoostEligiblePrize(prizes, prize.id), [prizes, prize.id])
+  const deptStrategy = useMemo(
+    () =>
+      analyzeDeptDrawStrategy({
+        pool,
+        allPeople: people,
+        records,
+        effective,
+        enabled: draw.deptCoverage,
+        isBoostPrize,
+      }),
+    [pool, people, records, effective, draw.deptCoverage, isBoostPrize],
+  )
 
   const phase = useLive((s) => s.snapshot.phase)
   const winners = useLive((s) => s.snapshot.winners)
@@ -301,7 +315,7 @@ function RemoteController() {
             batch={batch}
             effective={effective}
             draw={draw}
-            deptCount={deptCount}
+            deptStrategy={deptStrategy}
             phase={phase}
             rolling={rolling}
             stopReady={stopReady}

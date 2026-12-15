@@ -5,7 +5,7 @@
  */
 
 import { DATA_DIR, ensureData, readAll, writeSections, saveAsset, readAsset, deleteAssetFile, mimeOf } from './store.js'
-import { currentBuild, readBody, sendJson, setCors } from './http.js'
+import { currentBuild, readBody, sendBufferWithRange, sendJson, setCors } from './http.js'
 import { attachEventStream, broadcastEvent, broadcastRaw, revokeRemoteEventClients } from './sse.js'
 import {
   handleDisplayTarget,
@@ -28,7 +28,7 @@ import {
 export { setPresentationFocusHandler, stopPresentations }
 
 const JSON_LIMIT = 32 * 1024 * 1024
-const ASSET_LIMIT = 64 * 1024 * 1024
+const ASSET_LIMIT = 200 * 1024 * 1024
 const LIVE_MSG_LIMIT = 512 * 1024
 const LIVE_TYPES = new Set(['hello', 'bye', 'syncRequest', 'phase', 'stopRequest', 'cmd', 'dataInvalidate'])
 
@@ -196,13 +196,8 @@ export async function handleApi(req, res) {
           sendJson(res, 404, { error: '资源不存在' })
           return true
         }
-        res.writeHead(200, {
-          'Content-Type': mimeOf(id),
-          'Content-Length': data.length,
-          // 资源 id 是 uuid，内容不会变，可以放心长缓存
-          'Cache-Control': 'public, max-age=31536000, immutable',
-        })
-        res.end(data)
+        // 资源 id 是 uuid，内容不会变，可以放心长缓存；支持 Range 便于视频无缝循环播放
+        sendBufferWithRange(req, res, data, mimeOf(id), 'public, max-age=31536000, immutable')
         return true
       }
 

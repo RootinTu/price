@@ -160,6 +160,10 @@ const EXT_BY_TYPE = {
   'audio/mp4': '.m4a',
   'audio/aac': '.aac',
   'audio/flac': '.flac',
+  'video/mp4': '.mp4',
+  'video/webm': '.webm',
+  'video/ogg': '.ogv',
+  'video/quicktime': '.mov',
   'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx',
 }
 
@@ -223,6 +227,10 @@ const MIME_BY_EXT = {
   '.m4a': 'audio/mp4',
   '.aac': 'audio/aac',
   '.flac': 'audio/flac',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.ogv': 'video/ogg',
+  '.mov': 'video/quicktime',
   '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 }
 

@@ -60,3 +60,42 @@ export function setCors(res) {
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,PUT,DELETE,OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Remote-Token')
 }
+
+/** 支持 HTTP Range（206 Partial Content），确保 MP4/WebM 视频可无缝 seek 与循环播放 */
+export function sendBufferWithRange(req, res, data, contentType, cacheControl) {
+  const total = data.length
+  const rangeHeader = typeof req.headers?.range === 'string' ? req.headers.range : ''
+  const match = rangeHeader.match(/^bytes=(\d*)-(\d*)$/)
+  if (match && total > 0) {
+    let start = match[1] ? Number(match[1]) : 0
+    let end = match[2] ? Number(match[2]) : total - 1
+    if (!match[1] && match[2]) {
+      const suffix = Number(match[2])
+      start = Math.max(0, total - suffix)
+      end = total - 1
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start < 0 || start >= total) {
+      res.writeHead(416, { 'Content-Range': `bytes */${total}` })
+      res.end()
+      return
+    }
+    end = Math.min(end, total - 1)
+    const chunk = data.subarray(start, end + 1)
+    res.writeHead(206, {
+      'Content-Type': contentType,
+      'Content-Length': chunk.length,
+      'Content-Range': `bytes ${start}-${end}/${total}`,
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': cacheControl,
+    })
+    res.end(chunk)
+    return
+  }
+  res.writeHead(200, {
+    'Content-Type': contentType,
+    'Content-Length': total,
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': cacheControl,
+  })
+  res.end(data)
+}

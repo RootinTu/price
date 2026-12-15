@@ -1,4 +1,5 @@
 import { prizeLimit } from '../store/useStore'
+import type { DeptDrawStrategyInfo } from '../lib/draw'
 import type { CmdKind } from '../store/live'
 import type { DrawSettings, FlowStep, Person, Phase, Prize } from '../store/types'
 
@@ -12,7 +13,7 @@ export function RemoteLotteryTab({
   batch,
   effective,
   draw,
-  deptCount,
+  deptStrategy,
   phase,
   rolling,
   stopReady,
@@ -36,7 +37,7 @@ export function RemoteLotteryTab({
   batch: number
   effective: number
   draw: DrawSettings
-  deptCount: number
+  deptStrategy: DeptDrawStrategyInfo
   phase: Phase
   rolling: boolean
   stopReady: boolean
@@ -93,11 +94,13 @@ export function RemoteLotteryTab({
           </div>
         </div>
 
-        {draw.deptCoverage && deptCount > 0 && effective > 0 && (
+        {deptStrategy.mode !== 'off' && (
           <p className="remote-hint">
-            {effective >= deptCount
-              ? `部门保底已生效（${effective} 名额 ≥ ${deptCount} 部门）`
-              : `当前名额小于部门数（${deptCount}），将全随机抽取`}
+            {deptStrategy.mode === 'coverage'
+              ? `部门保底已生效（${effective} 名额 ≥ ${deptStrategy.groupCount} 分组）`
+              : deptStrategy.mode === 'top4-boost'
+                ? `一至四等奖倾斜生效：最少中奖 4 组（${deptStrategy.boostedGroupLabels.join('、')}）概率 ×${deptStrategy.boostMultiplier}`
+                : `当前名额小于保底分组数（${deptStrategy.groupCount}），将全随机抽取`}
           </p>
         )}
 

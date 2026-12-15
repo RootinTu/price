@@ -6,6 +6,29 @@ export type Person = {
   dept: string
 }
 
+export type PrizeEffectTheme = 'gold' | 'crimson'
+export type PrizeVideoMode = 'builtin' | 'custom' | 'none'
+
+/** 奖项专属视频特效配置（老数据缺失时自动按奖项名推导默认配置） */
+export type PrizeEffectConfig = {
+  /** 是否开启专属视频特效（一等奖/特等奖默认开启，其它奖项默认关闭） */
+  videoEnabled: boolean
+  /** 开奖前导片头视频：builtin（内置）/ custom（自定义上传）/ none（关闭） */
+  introMode: PrizeVideoMode
+  /** 滚动与揭晓循环动态视频背景：builtin（内置）/ custom（自定义上传）/ none（关闭） */
+  bgMode: PrizeVideoMode
+  /** 内置视频配色主题：gold（璀璨金色）/ crimson（盛典中国红） */
+  theme: PrizeEffectTheme
+  /** 自定义开奖片头视频资源 ID */
+  introAssetId: string | null
+  introName: string
+  /** 自定义动态背景视频资源 ID */
+  bgAssetId: string | null
+  bgName: string
+  /** 播放视频时是否静音（默认静音，避免与现场背景音乐冲突） */
+  muted: boolean
+}
+
 export type Prize = {
   id: string
   name: string
@@ -18,6 +41,8 @@ export type Prize = {
    * 旧数据可能没有这个字段，读取时统一走 normalizePrizes() 补齐。
    */
   maxDraw: number
+  /** 奖项专属视频特效配置（可选，缺省时由 prizeEffectOf() 推导默认值） */
+  effect?: PrizeEffectConfig
 }
 
 /**
