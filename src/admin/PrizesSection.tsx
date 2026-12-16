@@ -456,7 +456,7 @@ export function PrizesSection() {
           <p style={{ fontSize: 12.5, color: 'var(--danger-text)', lineHeight: 1.7 }}>
             ⚠ 当前上限 {draw.batchMax} 人，低于名单合并后的 {deptCount} 个保底分组
             {deptPart.smallDeptNames.size > 0
-              ? `（已将 ${deptPart.smallDeptNames.size} 个不满 5 人的小部门合并为 1 组）`
+              ? `（已将 ${deptPart.smallDeptNames.size} 个不满 ${deptPart.smallDeptThreshold} 人的小部门合并为 1 组）`
               : ''}
             —— 「部门保底」永远不会生效。要保证每个分组都有人中奖，
             请把上限调到 <b>{deptCount}</b> 或更高。

@@ -181,7 +181,7 @@ export function ConsoleSection() {
           <p style={{ fontSize: 12, color: 'var(--muted-dim)', marginTop: capReason ? 6 : 12 }}>
             {deptStrategy.mode === 'coverage'
               ? deptStrategy.smallDeptNames.length > 0
-                ? `部门保底已生效：本轮 ${effective} 名额 ≥ ${deptStrategy.groupCount} 个分组（含 ${deptStrategy.smallDeptNames.length} 个不满 5 人小部门合并为 1 组），每组至少 1 人中奖`
+                ? `部门保底已生效：本轮 ${effective} 名额 ≥ ${deptStrategy.groupCount} 个分组（含 ${deptStrategy.smallDeptNames.length} 个不满 ${deptStrategy.smallDeptThreshold} 人小部门合并为 1 组），每组至少 1 人中奖`
                 : `部门保底已生效：本轮 ${effective} 个名额 ≥ ${deptStrategy.groupCount} 个部门，每个部门至少 1 人中奖`
               : deptStrategy.mode === 'top4-boost'
                 ? `一至四等奖自适应倾斜已生效：${deptStrategy.boostedGroups.map((g) => `${g.label}(${g.multiplier.toFixed(1)}×)`).join('、')}${deptStrategy.uniqueDept ? '（本奖不重复部门）' : ''}`

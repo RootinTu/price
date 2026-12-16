@@ -1,61 +1,101 @@
 /**
- * 抽奖算法：部门保底（小部门自动合并） + 一至四等奖少中奖部门提权
+ * 抽奖算法：部门保底（小部门规模自适应合并） + 一至四等奖少中奖部门平滑反比提权
  *
- * 1. 小部门自动合并（人数 < 5）：
- *    单个部门若只有 1~4 人，按独立部门保底会导致前几轮低奖项几乎必中、
- *    很快全员出局而失去争夺后续大奖的机会。因此把名单里人数少于 5 人的
- *    部门自动拼凑为 1 个「小部门联合组」参与保底（合并后满 5 人才占 1 个保底席位）。
+ * 1. 小部门自动合并（阈值规模自适应：max(5, round(平均部门人数 × 20%))）：
+ *    人数过少的部门若按独立部门保底，前几轮低奖项几乎必中、很快全员出局。
+ *    小规模年会（≤ ~350 人）阈值为 5 人；千人及以上规模时阈值随平均部门人数同比例提高，
+ *    将零散小部门自动拼凑为 1 个「小部门联合组」参与保底（合并后达到阈值才占 1 个保底席位）。
  *
  * 2. 部门全覆盖保底（名额 ≥ 合并后有效分组数）：
  *    先给每个分组各随机留 1 个名额，其余名额再在全体里随机分配，最后整体洗牌。
  *
- * 3. 一至四等奖自适应反比提权（特等奖不提权，保持纯随机）：
- *    名额不足以全覆盖时，统计整场已中奖记录中「按合并分组口径中奖人数最少的 4 个分组」，
- *    按「池内平均分组人数 / 当前分组剩余人数」自适应计算倍率（区间 0.8× ~ 4.0×）：
- *    人数越少的部门提权倍率越高（封顶 4.0×），
- *    人数高于均值的大部门即便进入最少 4 组，倍率也会自然削减至 0.8× ~ 0.99×。
+ * 3. 一至四等奖平滑反比自适应提权（特等奖不提权，保持纯随机）：
+ *    名额不足以全覆盖时，按分组数自适应选出累计中奖人数最少的 k 个分组（4 ~ 10 组，约 35%），
+ *    按「(池内平均分组人数 / 当前分组剩余人数)^0.75」平滑计算倍率（区间 1.0× ~ 3.0×）：
+ *    人数越少的部门提权倍率越高（封顶 3.0×），
+ *    人数达到或超过均值的大部门保持基准 1.0×（不提权也不反向降权）。
  */
 
 import type { Person, Prize, WinRecord } from '../store/types'
 import { randomInt, sample } from './random.ts'
 
-/** 小部门自动合并的人数阈值（严格小于此人数即合并） */
+/** 小部门自动合并的基础人数下限（小规模年会严格小于 5 人即合并） */
 export const SMALL_DEPT_THRESHOLD = 5
+/** 小部门合并阈值占原始平均部门人数的比例（规模放大时保持等比尺度不变） */
+export const SMALL_DEPT_AVG_RATIO = 0.2
 /** 合并小部门使用的内部键名 */
 export const MERGED_SMALL_DEPT_KEY = '__small_depts__'
 /** 合并小部门展示名称 */
 export const MERGED_SMALL_DEPT_LABEL = '小部门联合组'
 /** 触发少中奖部门提权的常规奖项档数（一、二、三、四等奖，不含特等奖） */
 export const TOP_PRIZE_BOOST_COUNT = 4
-/** 提权覆盖的最少中奖分组个数 */
+/** 提权覆盖的最少中奖分组基础下限（小规模默认 4 组） */
 export const BOOST_LEAST_GROUP_COUNT = 4
-/** 自适应倍率下限（人数超过均值的大部门进入最少 4 组时自然削减，最低 0.8×） */
-export const BOOST_MIN_MULTIPLIER = 0.8
-/** 自适应倍率上限（小/中部门单人权重封顶，防止过度倾斜） */
-export const BOOST_MAX_MULTIPLIER = 4.0
+/** 大规模多部门时提权覆盖分组数上限 */
+export const BOOST_MAX_GROUP_COUNT = 10
+/** 提权覆盖分组数占活跃分组数的比例 */
+export const BOOST_GROUP_RATIO = 0.35
+/** 自适应倍率下限（1.0× 基准：大部门入选最少组时保持中性，不提权也不反向降权） */
+export const BOOST_MIN_MULTIPLIER = 1.0
+/** 自适应倍率上限（小/中部门单人权重封顶 3.0×，防止千人偏态场景过度倾斜） */
+export const BOOST_MAX_MULTIPLIER = 3.0
+/** 平滑反比曲线指数（0.75 次幂，在大规模长尾下保留清晰梯度且避免大面积触顶） */
+export const BOOST_CURVE_EXPONENT = 0.75
 /** 兼容默认参考倍率导出 */
 export const BOOST_WEIGHT_MULTIPLIER = 2
 /** 定点整数权重缩放因子（1.00× = 100），确保密码学整数抽样零浮点偏差 */
 const WEIGHT_PRECISION = 100
 
 /**
- * 均值反比自适应倍率：人数越少倍率越高，人数越多倍率越低。
- * 公式：clamp(平均分组人数 / 当前组剩余人数, 0.8, 4.0)
+ * 计算当前名单的规模自适应小部门合并阈值：
+ * 基准下限 5 人；人多时按原始平均部门人数的 20% 线性扩展，保持规模等比不变性。
+ */
+export function smallDeptThresholdOf(basePeople: readonly Person[]): number {
+  const deptCounts = new Map<string, number>()
+  let totalWithDept = 0
+  for (const p of basePeople) {
+    const key = deptNameOf(p)
+    if (!key) continue
+    deptCounts.set(key, (deptCounts.get(key) ?? 0) + 1)
+    totalWithDept++
+  }
+  if (deptCounts.size === 0) return SMALL_DEPT_THRESHOLD
+  const avgDeptSize = totalWithDept / deptCounts.size
+  return Math.max(SMALL_DEPT_THRESHOLD, Math.round(avgDeptSize * SMALL_DEPT_AVG_RATIO))
+}
+
+/**
+ * 计算少中奖提权覆盖的分组个数：
+ * 基准 4 组；活跃分组增多时按约 35% 自适应扩展，上限 10 组。
+ */
+export function boostGroupCountOf(activeGroupCount: number): number {
+  if (activeGroupCount <= BOOST_LEAST_GROUP_COUNT) return BOOST_LEAST_GROUP_COUNT
+  return Math.min(
+    BOOST_MAX_GROUP_COUNT,
+    Math.max(BOOST_LEAST_GROUP_COUNT, Math.round(activeGroupCount * BOOST_GROUP_RATIO)),
+  )
+}
+
+/**
+ * 平滑反比自适应倍率：人数越少倍率越高，大部门保持 1.0× 中性不降权。
+ * 公式：clamp((平均分组人数 / 当前组剩余人数)^0.75, 1.0, 3.0)
  */
 export function adaptiveBoostMultiplier(groupSize: number, avgGroupSize: number): number {
   if (groupSize <= 0 || avgGroupSize <= 0) return BOOST_MIN_MULTIPLIER
-  const raw = avgGroupSize / groupSize
+  const raw = Math.pow(avgGroupSize / groupSize, BOOST_CURVE_EXPONENT)
   const clamped = Math.max(BOOST_MIN_MULTIPLIER, Math.min(BOOST_MAX_MULTIPLIER, raw))
   return Math.round(clamped * WEIGHT_PRECISION) / WEIGHT_PRECISION
 }
 
 const GRAND_PRIZE_RE = /特等|终极|至尊|头等|grand/i
+const LOWER_TIER_RE = /(?:[五六七八九十]|[5-9]|1\d)\s*等/
 const TIER_1_TO_4_RE = /[一二三四1234]等/
 const TIER_2_TO_4_RE = /[二三四234]等/
 
 /**
  * 判断某个奖项是否属于「一至四等奖」提权范围。
  * - 特等奖（含终极/至尊/头等）始终返回 false，保持纯随机公平；
+ * - 显式命名的「五等奖及以下」始终返回 false（即使奖项列表按从低到高录入也不会误判）；
  * - 显式命名的「一等奖 ~ 四等奖」返回 true；
  * - 其它自定义名称时，剔除特等奖后排在前 4 位的奖项返回 true。
  */
@@ -67,6 +107,7 @@ export function isBoostEligiblePrize(
   if (!prize) return false
   const name = (prize.name ?? '').trim()
   if (GRAND_PRIZE_RE.test(name)) return false
+  if (LOWER_TIER_RE.test(name)) return false
   if (TIER_1_TO_4_RE.test(name)) return true
   const nonGrand = prizes.filter((p) => !GRAND_PRIZE_RE.test((p.name ?? '').trim()))
   const idx = nonGrand.findIndex((p) => p.id === prizeId)
@@ -76,6 +117,7 @@ export function isBoostEligiblePrize(
 /**
  * 判断某个奖项是否启用「同奖项不允许重复抽出同一部门」（二、三、四等奖）。
  * - 特等奖与一等奖不限制（一等奖通常仅 1 人）；
+ * - 显式命名的「五等奖及以下」始终返回 false；
  * - 显式命名的「二等奖 / 三等奖 / 四等奖」返回 true；
  * - 自定义名称时，剔除特等奖后排在第 2~4 位（索引 1~3）的奖项返回 true。
  */
@@ -87,6 +129,7 @@ export function isUniqueDeptPrize(
   if (!prize) return false
   const name = (prize.name ?? '').trim()
   if (GRAND_PRIZE_RE.test(name)) return false
+  if (LOWER_TIER_RE.test(name)) return false
   if (TIER_2_TO_4_RE.test(name)) return true
   if (TIER_1_TO_4_RE.test(name)) return false
   const nonGrand = prizes.filter((p) => !GRAND_PRIZE_RE.test((p.name ?? '').trim()))
@@ -95,12 +138,14 @@ export function isUniqueDeptPrize(
 }
 
 export interface MergedDeptPartition {
-  /** 参与保底的分组映射（不含合并后仍不足 5 人的零散小部门） */
+  /** 参与保底的分组映射（不含合并后仍不足合并阈值的零散小部门） */
   groups: Map<string, Person[]>
-  /** 所有有候选人的分组映射（含合并后不足 5 人的小部门组，用于统计与提权） */
+  /** 所有有候选人的分组映射（含合并后不足阈值的小部门组，用于统计与提权） */
   allActiveGroups: Map<string, Person[]>
-  /** 被判定为 < 5 人的原始部门集合 */
+  /** 被判定为小于合并阈值的原始部门集合 */
   smallDeptNames: Set<string>
+  /** 当前名单实际生效的小部门合并人数阈值（最少 5 人，大规模按均值的 20% 扩展） */
+  smallDeptThreshold: number
   /** 原始非空部门数（当前候选池内） */
   rawDeptCount: number
   /** 合并小部门在当前候选池里的总人数 */
@@ -108,7 +153,7 @@ export interface MergedDeptPartition {
 }
 
 export interface DeptDrawOptions {
-  /** 完整人员名单，用于稳定判定哪些部门属于 < 5 人的小部门（省略时回退为 pool） */
+  /** 完整人员名单，用于稳定判定小部门合并口径（省略时回退为 pool） */
   allPeople?: readonly Person[]
   /** 当前整场已中奖记录，用于一至四等奖统计各分组累计中奖人数 */
   records?: readonly WinRecord[]
@@ -118,7 +163,7 @@ export interface DeptDrawOptions {
   uniqueDept?: boolean
   /** 当前奖项 ID（配合 uniqueDept，用于分批抽同一奖项时也避开已中奖部门） */
   prizeId?: string
-  /** 若显式指定则覆盖自适应倍率（省略时默认按均值反比 0.8× ~ 4.0× 自适应计算） */
+  /** 若显式指定则覆盖自适应倍率（省略时默认按平滑反比 1.0× ~ 3.0× 自适应计算） */
   boostMultiplier?: number
 }
 
@@ -131,11 +176,15 @@ export interface DeptDrawStrategyInfo {
   rawDeptCount: number
   groupCount: number
   smallDeptNames: string[]
+  /** 当前名单生效的小部门合并阈值（至少 5 人） */
+  smallDeptThreshold: number
   mergedSmallCount: number
+  /** 本场规模下少中奖提权最多覆盖的分组数（4 ~ 10 组） */
+  boostGroupLimit: number
   mode: 'off' | 'coverage' | 'top4-boost' | 'random'
   /** 是否启用同奖项不重复部门限制（二、三、四等奖） */
   uniqueDept: boolean
-  /** mode === 'top4-boost' 时，被提权分组名称列表 */
+  /** mode === 'top4-boost' 时，实际获得提权（> 1.0×）的分组名称列表 */
   boostedGroupLabels: string[]
   /** mode === 'top4-boost' 时，各提权分组及其实时自适应倍率 */
   boostedGroups: BoostedGroupDetail[]
@@ -161,19 +210,34 @@ export function deptGroups(pool: readonly Person[]): Map<string, Person[]> {
 }
 
 /**
- * 识别名单中人数少于 SMALL_DEPT_THRESHOLD (5) 的小部门集合。
- * 优先使用完整名单判定，确保同一场活动各轮次的分组口径与累计中奖统计保持一致。
+ * 识别名单中人数少于自适应阈值的小部门集合。
+ * - 当有 2 个及以上部门低于阈值时全部纳入合并集合；
+ * - 若仅 1 个部门低于阈值且其本身 ≥ 5 人，保留其独立部门名（避免把单个 10 人部门改称“小部门联合组”）；
+ * - 若仅 1 个部门且严格小于 5 人，仍记为小部门以便不强占独立保底席位。
  */
 export function smallDeptSetOf(basePeople: readonly Person[]): Set<string> {
   const counts = new Map<string, number>()
+  let totalWithDept = 0
   for (const p of basePeople) {
     const key = deptNameOf(p)
     if (!key) continue
     counts.set(key, (counts.get(key) ?? 0) + 1)
+    totalWithDept++
+  }
+  if (counts.size === 0) return new Set()
+  const threshold = Math.max(
+    SMALL_DEPT_THRESHOLD,
+    Math.round((totalWithDept / counts.size) * SMALL_DEPT_AVG_RATIO),
+  )
+  const candidates: Array<[string, number]> = []
+  for (const [dept, count] of counts) {
+    if (count < threshold) candidates.push([dept, count])
   }
   const small = new Set<string>()
-  for (const [dept, count] of counts) {
-    if (count < SMALL_DEPT_THRESHOLD) small.add(dept)
+  if (candidates.length >= 2) {
+    for (const [dept] of candidates) small.add(dept)
+  } else if (candidates.length === 1 && candidates[0][1] < SMALL_DEPT_THRESHOLD) {
+    small.add(candidates[0][0])
   }
   return small
 }
@@ -191,17 +255,18 @@ export function groupLabelOf(key: string): string {
 }
 
 /**
- * 按「< 5 人部门自动拼凑为 1 个联合部门」把候选池分组。
- * - 独立部门（基准人数 ≥ 5）：各自 1 组
- * - 小部门（基准人数 < 5）：全部合并为 MERGED_SMALL_DEPT_KEY
- *   - 合并后总人数 ≥ 5 时，作为 1 个保底分组参与全覆盖保底
- *   - 若全公司所有小部门加起来仍不足 5 人（例如只有 1 个 2 人科室），不强制占保底名额，避免前几轮被抽光
+ * 按规模自适应阈值将小部门自动拼凑为 1 个联合部门，对候选池分组。
+ * - 独立部门（基准人数 ≥ 阈值）：各自 1 组
+ * - 小部门（基准人数 < 阈值）：合并为 MERGED_SMALL_DEPT_KEY
+ *   - 合并后总人数 ≥ 阈值时，作为 1 个保底分组参与全覆盖保底
+ *   - 若合并后总人数仍不足阈值（例如全公司只有 1 个 2 人科室），不强制占保底名额，避免前几轮被抽光
  */
 export function partitionMergedDeptGroups(
   pool: readonly Person[],
   allPeople?: readonly Person[],
 ): MergedDeptPartition {
   const base = allPeople && allPeople.length > 0 ? allPeople : pool
+  const smallDeptThreshold = smallDeptThresholdOf(base)
   const smallDeptNames = smallDeptSetOf(base)
   const rawPoolGroups = deptGroups(pool)
 
@@ -220,12 +285,12 @@ export function partitionMergedDeptGroups(
 
   if (mergedSmall.length > 0) {
     allActiveGroups.set(MERGED_SMALL_DEPT_KEY, mergedSmall)
-    // 合并后的小部门在基准名单里满 5 人（或在当前池满 5 人）才分配独立保底名额
+    // 合并后的小部门在基准名单里满阈值才分配独立保底名额
     let baseSmallTotal = 0
     for (const p of base) {
       if (smallDeptNames.has(deptNameOf(p))) baseSmallTotal++
     }
-    if (baseSmallTotal >= SMALL_DEPT_THRESHOLD) {
+    if (baseSmallTotal >= smallDeptThreshold) {
       groups.set(MERGED_SMALL_DEPT_KEY, mergedSmall)
     }
   }
@@ -234,6 +299,7 @@ export function partitionMergedDeptGroups(
     groups,
     allActiveGroups,
     smallDeptNames,
+    smallDeptThreshold,
     rawDeptCount: rawPoolGroups.size,
     mergedSmallCount: mergedSmall.length,
   }
@@ -278,7 +344,7 @@ function pickLeastWinningGroups(
   return ordered.slice(0, count)
 }
 
-/** 计算各提权分组对应的实际权重倍率映射 */
+/** 计算各提权分组对应的实际权重倍率映射（仅保留 > 1.0× 真正获得提权的分组） */
 function buildBoostMultiplierMap(
   boostedKeys: readonly string[],
   activeGroups: ReadonlyMap<string, Person[]>,
@@ -295,7 +361,7 @@ function buildBoostMultiplierMap(
       fixedMultiplier !== undefined
         ? fixedMultiplier
         : adaptiveBoostMultiplier(size, avgGroupSize)
-    map.set(key, mult)
+    if (mult > 1) map.set(key, mult)
   }
   return map
 }
@@ -382,6 +448,7 @@ export function analyzeDeptDrawStrategy(params: {
   } = params
   const part = partitionMergedDeptGroups(pool, allPeople)
   const smallDeptNames = [...part.smallDeptNames]
+  const boostGroupLimit = boostGroupCountOf(part.allActiveGroups.size)
   const fallbackMult = boostMultiplier ?? BOOST_WEIGHT_MULTIPLIER
 
   if (!enabled || part.rawDeptCount === 0 || effective <= 0) {
@@ -389,7 +456,9 @@ export function analyzeDeptDrawStrategy(params: {
       rawDeptCount: part.rawDeptCount,
       groupCount: part.groups.size,
       smallDeptNames,
+      smallDeptThreshold: part.smallDeptThreshold,
       mergedSmallCount: part.mergedSmallCount,
+      boostGroupLimit,
       mode: 'off',
       uniqueDept: false,
       boostedGroupLabels: [],
@@ -403,7 +472,9 @@ export function analyzeDeptDrawStrategy(params: {
       rawDeptCount: part.rawDeptCount,
       groupCount: part.groups.size,
       smallDeptNames,
+      smallDeptThreshold: part.smallDeptThreshold,
       mergedSmallCount: part.mergedSmallCount,
+      boostGroupLimit,
       mode: 'coverage',
       uniqueDept: false,
       boostedGroupLabels: [],
@@ -417,25 +488,31 @@ export function analyzeDeptDrawStrategy(params: {
       part.allActiveGroups,
       records,
       part.smallDeptNames,
-      BOOST_LEAST_GROUP_COUNT,
+      boostGroupLimit,
       true,
     )
     if (boosted.length > 0) {
       const multMap = buildBoostMultiplierMap(boosted, part.allActiveGroups, boostMultiplier)
-      const boostedGroups = boosted.map((key) => ({
-        label: groupLabelOf(key),
-        multiplier: multMap.get(key) ?? BOOST_MIN_MULTIPLIER,
-      }))
-      return {
-        rawDeptCount: part.rawDeptCount,
-        groupCount: part.groups.size,
-        smallDeptNames,
-        mergedSmallCount: part.mergedSmallCount,
-        mode: 'top4-boost',
-        uniqueDept,
-        boostedGroupLabels: boostedGroups.map((g) => g.label),
-        boostedGroups,
-        boostMultiplier: fallbackMult,
+      const boostedGroups = boosted
+        .filter((key) => multMap.has(key))
+        .map((key) => ({
+          label: groupLabelOf(key),
+          multiplier: multMap.get(key)!,
+        }))
+      if (boostedGroups.length > 0) {
+        return {
+          rawDeptCount: part.rawDeptCount,
+          groupCount: part.groups.size,
+          smallDeptNames,
+          smallDeptThreshold: part.smallDeptThreshold,
+          mergedSmallCount: part.mergedSmallCount,
+          boostGroupLimit,
+          mode: 'top4-boost',
+          uniqueDept,
+          boostedGroupLabels: boostedGroups.map((g) => g.label),
+          boostedGroups,
+          boostMultiplier: fallbackMult,
+        }
       }
     }
   }
@@ -444,7 +521,9 @@ export function analyzeDeptDrawStrategy(params: {
     rawDeptCount: part.rawDeptCount,
     groupCount: part.groups.size,
     smallDeptNames,
+    smallDeptThreshold: part.smallDeptThreshold,
     mergedSmallCount: part.mergedSmallCount,
+    boostGroupLimit,
     mode: 'random',
     uniqueDept,
     boostedGroupLabels: [],
@@ -503,7 +582,7 @@ export function sampleWithDeptCoverage(
     }
   }
 
-  // 场景 B：名额不足全覆盖，且属于「一至四等奖」（不含特等奖） → 最少中奖 4 组均值反比自适应倍率（0.8× ~ 4.0×）
+  // 场景 B：名额不足全覆盖，且属于「一至四等奖」（不含特等奖） → 最少中奖 k 组平滑反比自适应提权（1.0× ~ 3.0×）
   const fixedMult = options.boostMultiplier
   if (
     options.isBoostPrize &&
@@ -511,26 +590,29 @@ export function sampleWithDeptCoverage(
     options.records &&
     options.records.length > 0
   ) {
+    const boostGroupLimit = boostGroupCountOf(part.allActiveGroups.size)
     const boostedList = pickLeastWinningGroups(
       part.allActiveGroups,
       options.records,
       part.smallDeptNames,
-      BOOST_LEAST_GROUP_COUNT,
+      boostGroupLimit,
       false,
     )
     if (boostedList.length > 0) {
       const multMap = buildBoostMultiplierMap(boostedList, part.allActiveGroups, fixedMult)
-      const picked = weightedSample(
-        pool,
-        total,
-        (p) => {
-          const key = mergedGroupKeyOf(p, part.smallDeptNames)
-          return (key && multMap.get(key)) || 1
-        },
-        uniqueDept,
-        initialUsedDepts,
-      )
-      return sample(picked, picked.length)
+      if (multMap.size > 0) {
+        const picked = weightedSample(
+          pool,
+          total,
+          (p) => {
+            const key = mergedGroupKeyOf(p, part.smallDeptNames)
+            return (key && multMap.get(key)) || 1
+          },
+          uniqueDept,
+          initialUsedDepts,
+        )
+        return sample(picked, picked.length)
+      }
     }
   }
 

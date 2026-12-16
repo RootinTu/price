@@ -4,9 +4,11 @@ import {
   MERGED_SMALL_DEPT_KEY,
   MERGED_SMALL_DEPT_LABEL,
   adaptiveBoostMultiplier,
+  boostGroupCountOf,
   isBoostEligiblePrize,
   isUniqueDeptPrize,
   partitionMergedDeptGroups,
+  smallDeptThresholdOf,
   analyzeDeptDrawStrategy,
   sampleWithDeptCoverage,
 } from '../src/lib/draw.ts'
@@ -108,6 +110,19 @@ test('特等奖不提权，仅一至四等奖进入少中奖部门提权范围�
   assert.equal(isUniqueDeptPrize(prizes, 'p4'), true)
   assert.equal(isUniqueDeptPrize(prizes, 'p5'), true)
   assert.equal(isUniqueDeptPrize(prizes, 'p6'), false)
+
+  // 即使后台把奖项按从低到高顺序录入（六等奖排在最前），五/六等奖也不会被误判为提权或不重复部门奖项
+  const reversed = [...prizes].reverse()
+  assert.equal(isBoostEligiblePrize(reversed, 'p8'), false)
+  assert.equal(isBoostEligiblePrize(reversed, 'p7'), false)
+  assert.equal(isBoostEligiblePrize(reversed, 'p6'), false)
+  assert.equal(isBoostEligiblePrize(reversed, 'p5'), true)
+  assert.equal(isBoostEligiblePrize(reversed, 'p2'), true)
+  assert.equal(isBoostEligiblePrize(reversed, 'p1'), false)
+  assert.equal(isUniqueDeptPrize(reversed, 'p8'), false)
+  assert.equal(isUniqueDeptPrize(reversed, 'p6'), false)
+  assert.equal(isUniqueDeptPrize(reversed, 'p5'), true)
+  assert.equal(isUniqueDeptPrize(reversed, 'p2'), false)
 })
 
 test('二至四等奖启用 uniqueDept 时单轮及同奖项分批抽取均不重复部门，部门不足时兜底放宽', () => {
@@ -179,20 +194,91 @@ test('二至四等奖启用 uniqueDept 时单轮及同奖项分批抽取均不�
   assert.equal(new Set(fallback.map((w) => w.dept)).size, 2)
 })
 
-test('均值反比自适应提权：人数越少倍率越高（封顶 4.0×），人数越多倍率越低（下限 0.8×）', () => {
+test('平滑反比自适应提权：人数越少倍率越高（封顶 3.0×），大部门保持 1.0× 中性不降权', () => {
   const avg = 32.4
-  assert.equal(adaptiveBoostMultiplier(8, avg), 4.0)
-  assert.equal(adaptiveBoostMultiplier(9, avg), 3.6)
-  assert.equal(adaptiveBoostMultiplier(10, avg), 3.24)
-  assert.equal(adaptiveBoostMultiplier(13, avg), 2.49)
-  assert.equal(adaptiveBoostMultiplier(29, avg), 1.12)
-  assert.equal(adaptiveBoostMultiplier(37, avg), 0.88)
-  assert.equal(adaptiveBoostMultiplier(78, avg), 0.8)
+  assert.equal(adaptiveBoostMultiplier(6, avg), 3.0)
+  assert.equal(adaptiveBoostMultiplier(8, avg), 2.85)
+  assert.equal(adaptiveBoostMultiplier(10, avg), 2.41)
+  assert.equal(adaptiveBoostMultiplier(16, avg), 1.7)
+  assert.equal(adaptiveBoostMultiplier(32.4, avg), 1.0)
+  assert.equal(adaptiveBoostMultiplier(37, avg), 1.0)
+  assert.equal(adaptiveBoostMultiplier(78, avg), 1.0)
 })
 
-test('一至四等奖按合并分组统计累计中奖最少的前 4 组，并按均值反比自适应提权', () => {
+test('规模自适应合并阈值与提权组数：人数等比放大保持分组口径一致，部门增多自动扩大提权面', () => {
+  // 基准 332 人等比 ×3 放大到 996 人，原 1~4 人小部门变为 3~12 人，阈值同步从 5 升至 15，仍稳定合并为 9 组
+  const scaledPeople = makeRoster({
+    总装科: 249,
+    仓储科: 189,
+    质控科: 177,
+    总务科: 120,
+    研发科: 102,
+    外贸科: 48,
+    配套科: 39,
+    财务科: 33,
+    人力资源科: 12,
+    PMC科: 9,
+    内贸科: 9,
+    总经办: 6,
+    生产部: 3,
+  })
+  assert.equal(smallDeptThresholdOf(scaledPeople), 15)
+  const part = partitionMergedDeptGroups(scaledPeople)
+  assert.equal(part.smallDeptThreshold, 15)
+  assert.equal(part.groups.size, 9)
+  assert.equal(part.smallDeptNames.size, 5)
+  assert.equal(part.mergedSmallCount, 39)
+
+  // 仅存在 1 个低于自适应阈值但人数 ≥ 5 的部门时，保留其独立部门名而不改称为“小部门联合组”
+  const loneMediumSmall = makeRoster({ 大A: 200, 大B: 200, 大C: 200, 独立小科: 12 })
+  const lonePart = partitionMergedDeptGroups(loneMediumSmall)
+  assert.equal(lonePart.smallDeptNames.size, 0)
+  assert.equal(lonePart.groups.has('独立小科'), true)
+
+  // 活跃分组增多时，提权组数在 4 ~ 10 之间按约 35% 扩展
+  assert.equal(boostGroupCountOf(9), 4)
+  assert.equal(boostGroupCountOf(12), 4)
+  assert.equal(boostGroupCountOf(20), 7)
+  assert.equal(boostGroupCountOf(30), 10)
+  assert.equal(boostGroupCountOf(40), 10)
+})
+
+test('均衡型公司少中奖组全部大于等于均值时保持 1.0× 不反向降权并平滑退回 random', () => {
+  const people = makeRoster({
+    研发一部: 110,
+    研发二部: 108,
+    产品部: 105,
+    运营一部: 102,
+    运营二部: 100,
+    市场部: 98,
+    销售一部: 96,
+    销售二部: 95,
+    客服部: 94,
+    职能部: 92,
+  })
+  // 构造历史记录：前 4 个略大的部门（102~110 人，均 >= 组均 100）中奖最少（0 次），其余 6 组各中 2 次
+  const records = []
+  for (const d of ['运营二部', '市场部', '销售一部', '销售二部', '客服部', '职能部']) {
+    const p = people.find((x) => x.dept === d)
+    records.push(makeRecord(p), makeRecord(p))
+  }
+  const info = analyzeDeptDrawStrategy({
+    pool: people,
+    allPeople: people,
+    records,
+    effective: 3,
+    enabled: true,
+    isBoostPrize: true,
+    uniqueDept: true,
+  })
+  assert.equal(info.mode, 'random')
+  assert.equal(info.boostedGroups.length, 0)
+  assert.equal(info.uniqueDept, true)
+})
+
+test('一至四等奖按合并分组统计累计中奖最少的组，并按平滑反比自适应提权', () => {
   // 模拟真实大小部门差异：5 个大部门（各 50 人）+ 4 个小中分组（各 10 人）
-  // 池总人数 = 290，平均每组 = 32.22 人；小中组（10人）自适应倍率 = 3.22×
+  // 池总人数 = 290，平均每组 = 32.22 人；小中组（10人）平滑反比倍率 = (32.22/10)^0.75 ≈ 2.41×
   const people = makeRoster({
     大A部: 50,
     大B部: 50,
@@ -232,7 +318,7 @@ test('一至四等奖按合并分组统计累计中奖最少的前 4 组，并�
     ['财务科', '配套科', '外贸科', MERGED_SMALL_DEPT_LABEL].sort(),
   )
   for (const g of info.boostedGroups) {
-    assert.ok(g.multiplier > 3.1 && g.multiplier < 3.35, `expected ~3.22x, got ${g.multiplier}`)
+    assert.ok(g.multiplier > 2.35 && g.multiplier < 2.48, `expected ~2.41x, got ${g.multiplier}`)
   }
 
   // 特等奖或五/六等奖（isBoostPrize: false）不触发提权
@@ -246,8 +332,8 @@ test('一至四等奖按合并分组统计累计中奖最少的前 4 组，并�
   })
   assert.equal(nonBoost.mode, 'random')
 
-  // 4000 次单抽统计：4 个小中组总权重 ≈ 4 * 10 * 3.22 = 128.8，5 个大部门总权重 = 250
-  // 理论提权组命中占比 ≈ 128.8 / 378.8 ≈ 34.0%（纯随机仅 40 / 290 ≈ 13.8%）
+  // 4000 次单抽统计：4 个小中组总权重 ≈ 4 * 10 * 2.41 = 96.4，5 个大部门总权重 = 250
+  // 理论提权组命中占比 ≈ 96.4 / 346.4 ≈ 27.8%（纯随机仅 40 / 290 ≈ 13.8%）
   const boostedRaw = new Set(['财务科', '配套科', '外贸科', '小科1', '小科2', '小科3'])
   let boostedHits = 0
   const trials = 4000
@@ -260,7 +346,7 @@ test('一至四等奖按合并分组统计累计中奖最少的前 4 组，并�
     if (boostedRaw.has(w.dept)) boostedHits++
   }
   const ratio = boostedHits / trials
-  assert.ok(ratio > 0.29 && ratio < 0.39, `expected adaptive boosted hit ratio near 0.34, got ${ratio}`)
+  assert.ok(ratio > 0.23 && ratio < 0.33, `expected adaptive boosted hit ratio near 0.278, got ${ratio}`)
 })
 
 test('无历史中奖记录时一至四等奖退回纯随机不强行提权', () => {
