@@ -2,9 +2,11 @@ import { useEffect } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useStore, roundCount, winnerIds } from '../store/useStore'
 import { useLive } from '../store/live'
+import { useUpdater } from '../store/updater'
 import { useStorage } from '../lib/persist'
 import { usePool } from '../hooks/useLottery'
 import { OverviewSection } from '../admin/OverviewSection'
+import { UpdateBanner } from '../admin/UpdateCard'
 import { ConsoleSection } from '../admin/ConsoleSection'
 import { PeopleSection } from '../admin/PeopleSection'
 import { PrizesSection } from '../admin/PrizesSection'
@@ -44,6 +46,10 @@ export default function AdminPage() {
   const init = useLive((s) => s.init)
   useEffect(() => init('admin'), [init])
 
+  const initUpdater = useUpdater((s) => s.init)
+  const updaterInfo = useUpdater((s) => s.info)
+  useEffect(() => initUpdater(), [initUpdater])
+
   const peers = useLive((s) => s.peers)
   const phase = useLive((s) => s.snapshot.phase)
 
@@ -74,6 +80,13 @@ export default function AdminPage() {
   }
 
   const stageOnline = peers.some((p) => p.role === 'stage')
+
+  const openUpdateSection = () => {
+    navigate('/admin/overview')
+    setTimeout(() => {
+      document.getElementById('admin-update-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 60)
+  }
 
   const renderSection = () => {
     switch (active.key) {
@@ -153,6 +166,29 @@ export default function AdminPage() {
           参与 {people.length} 人 · 可抽 {pool.length} 人
           <br />
           已中奖 {winners.size} 人 · {rounds} 轮
+          {updaterInfo && (
+            <div className="side-version-row">
+              <span>版本 v{updaterInfo.currentVersion}</span>
+              {(updaterInfo.status === 'available' || updaterInfo.status === 'downloaded') && (
+                <button
+                  type="button"
+                  className="side-update-pill"
+                  onClick={openUpdateSection}
+                >
+                  {updaterInfo.status === 'downloaded' ? '已就绪' : `v${updaterInfo.latestVersion}`}
+                </button>
+              )}
+              {updaterInfo.status === 'downloading' && (
+                <button
+                  type="button"
+                  className="side-update-pill"
+                  onClick={openUpdateSection}
+                >
+                  下载 {Math.round(updaterInfo.progress?.percent ?? 0)}%
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </aside>
 
@@ -176,7 +212,10 @@ export default function AdminPage() {
           </div>
         </header>
 
-        <div className="admin-body">{renderSection()}</div>
+        <div className="admin-body">
+          <UpdateBanner onViewDetails={openUpdateSection} />
+          {renderSection()}
+        </div>
       </div>
     </div>
   )

@@ -1,0 +1,194 @@
+name: Release Desktop (Windows Auto-Update)
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '可选：目标标签（如 v1.5.4，留空默认使用 package.json 版本）'
+        required: false
+        default: ''
+      draft:
+        description: '以草稿（Draft）形式创建 Release'
+        type: boolean
+        required: false
+        default: false
+      prerelease:
+        description: '标记为预发布版本（Pre-release）'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-windows:
+    name: Build & Publish Windows Installer
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Validate release tag and package version
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $pkg = Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json
+          $version = [string]$pkg.version
+          if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') {
+            throw "Invalid package.json version: $version"
+          }
+          $expectedTag = "v$version"
+          if ($env:EVENT_NAME -eq 'push') {
+            $tag = $env:REF_NAME
+          } elseif (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG)) {
+            $tag = $env:INPUT_TAG.Trim()
+          } else {
+            $tag = $expectedTag
+          }
+          if ($tag -ne $expectedTag) {
+            throw "Release tag ($tag) does not match package.json version ($expectedTag)."
+          }
+          $isPrerelease = if ($env:EVENT_NAME -eq 'workflow_dispatch') { '${{ inputs.prerelease }}' } else { if ($version -match '-') { 'true' } else { 'false' } }
+          $isDraft = if ($env:EVENT_NAME -eq 'workflow_dispatch') { '${{ inputs.draft }}' } else { 'false' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "prerelease=$isPrerelease" >> $env:GITHUB_OUTPUT
+          "draft=$isDraft" >> $env:GITHUB_OUTPUT
+          Write-Host "Release validated: $tag (draft=$isDraft, prerelease=$isPrerelease)"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run quality gates (typecheck & tests)
+        run: |
+          npm run typecheck
+          npm test
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File server/control-pptx.test.ps1
+
+      - name: Clean previous release outputs
+        run: |
+          if (Test-Path -LiteralPath release) {
+            Remove-Item -LiteralPath release -Recurse -Force
+          }
+
+      - name: Build Windows NSIS installer (signed if certificate configured)
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          if (-not [string]::IsNullOrWhiteSpace($env:WIN_CSC_LINK)) {
+            Write-Host 'Detected WIN_CSC_LINK secret: building signed installer...'
+            npm run desktop:pack
+          } else {
+            Write-Host 'No WIN_CSC_LINK secret configured: building unsigned installer with latest.yml & blockmap...'
+            npm run desktop:pack:unsigned
+          }
+
+      - name: Verify auto-update artifacts and generate SHA256
+        id: assets
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: node scripts/prepare-release-assets.mjs --tag "$env:RELEASE_TAG"
+
+      - name: Upload workflow release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: lucky-night-windows-${{ steps.assets.outputs.tag }}
+          retention-days: 14
+          path: |
+            ${{ steps.assets.outputs.installer_path }}
+            ${{ steps.assets.outputs.blockmap_path }}
+            ${{ steps.assets.outputs.latest_yml_path }}
+            ${{ steps.assets.outputs.sha256_path }}
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.assets.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.assets.outputs.version }}
+          INSTALLER_NAME: ${{ steps.assets.outputs.installer_name }}
+          INSTALLER_PATH: ${{ steps.assets.outputs.installer_path }}
+          BLOCKMAP_PATH: ${{ steps.assets.outputs.blockmap_path }}
+          LATEST_YML_PATH: ${{ steps.assets.outputs.latest_yml_path }}
+          SHA256_PATH: ${{ steps.assets.outputs.sha256_path }}
+          SHA256_HASH: ${{ steps.assets.outputs.sha256 }}
+          IS_DRAFT: ${{ steps.meta.outputs.draft }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          $notesFile = Join-Path release 'release-notes.md'
+          $generated = ''
+          try {
+            $generated = gh api "repos/$env:GITHUB_REPOSITORY/releases/generate-notes" `
+              -f "tag_name=$env:RELEASE_TAG" `
+              -f "target_commitish=$env:TARGET_SHA" `
+              --jq '.body'
+          } catch {
+            Write-Host "Fallback to default release notes: $_"
+          }
+
+          $checksumSection = @(
+            '',
+            '---',
+            '',
+            '### 📦 安装包校验与自动更新',
+            ('- 安装包：`{0}`' -f $env:INSTALLER_NAME),
+            ('- SHA256：`{0}`' -f $env:SHA256_HASH),
+            '- 已附带 `latest.yml` 与 `.blockmap`，Windows 桌面端支持应用内检查与增量自动更新。'
+          ) -join "`n"
+
+          $body = if ([string]::IsNullOrWhiteSpace($generated)) {
+            "## ✨ $env:RELEASE_TAG 发布$checksumSection"
+          } else {
+            "$($generated.TrimEnd())$checksumSection"
+          }
+          [System.IO.File]::WriteAllText($notesFile, $body, [System.Text.UTF8Encoding]::new($false))
+
+          $files = @($env:INSTALLER_PATH, $env:BLOCKMAP_PATH, $env:LATEST_YML_PATH, $env:SHA256_PATH)
+          $exists = $false
+          try {
+            gh release view $env:RELEASE_TAG *> $null
+            if ($LASTEXITCODE -eq 0) { $exists = $true }
+          } catch {
+            $exists = $false
+          }
+
+          if ($exists) {
+            Write-Host "Release $env:RELEASE_TAG already exists, uploading assets with --clobber..."
+            gh release upload $env:RELEASE_TAG @files --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed' }
+          } else {
+            $createArgs = @(
+              'release', 'create', $env:RELEASE_TAG
+            ) + $files + @(
+              '--title', $env:RELEASE_TAG,
+              '--target', $env:TARGET_SHA,
+              '--notes-file', $notesFile
+            )
+            if ($env:IS_DRAFT -eq 'true') { $createArgs += '--draft' }
+            if ($env:IS_PRERELEASE -eq 'true') { $createArgs += '--prerelease' }
+            gh @createArgs
+            if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
+          }

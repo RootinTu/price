@@ -42,6 +42,14 @@
 
    结果和 `.sha256` 文件里的字符串一致即可。
 
+### 自动更新（Windows 桌面端）
+
+- Windows 安装包版（NSIS）内置基于 `electron-updater` 的自动更新能力，自动对接本仓库 GitHub Releases：
+  - 启动后延迟在后台静默检查一次新版本，**绝不打断全屏抽奖大屏**，也不在后台偷跑下载流量；
+  - 发现新版本后，仅在**管理后台**（顶部提示条、左侧栏版本徽标与「概览 → 软件更新」卡片）及菜单栏 **帮助 → 检查更新…** 中温和提醒；
+  - 支持基于 `.blockmap` 的增量下载、实时下载进度条、SHA512 完整性校验，以及「立即重启并更新」或「退出应用时自动完成安装」；升级过程完整保留所有名单、奖项与中奖数据；
+  - Microsoft Store（MSIX）版本由商店托管更新；源码/网页服务模式支持只读检测最新版本并跳转 Releases 下载页。
+
 ### 系统要求
 
 | 项目 | 要求 |
@@ -331,10 +339,28 @@ node --test server/*.test.js     # 服务端测试
 
 ## 打包与发布
 
+### 自动化 CI/CD 流水线（GitHub Actions）
+
+- **持续集成（`.github/workflows/ci.yml`）**：推送到 `main` 或发起 PR 时自动在 Windows 环境运行 `npm run typecheck`、`npm test`、PowerShell PPT 脚本测试与 `npm run build`。
+- **自动打包发布（`.github/workflows/release.yml`）**：
+  1. 更新 `package.json` 中的 `version`（例如改为 `1.5.4`）并提交到 `main`；
+  2. 打对应版本标签并推送：
+
+     ```bash
+     git tag v1.5.4
+     git push origin main --tags
+     ```
+
+  3. 流水线会自动校验 tag 与 `package.json` 版本号一致、执行全部测试、打包 NSIS 安装包、核验 `latest.yml` 中的 SHA512 与 `.blockmap`、生成 `.exe.sha256`，并将全部 4 个产物自动发布到 GitHub Releases（也支持在 GitHub Actions 页面通过 `workflow_dispatch` 手动触发草稿/预发布）。
+  4. 如在仓库 Secrets 中配置了 `WIN_CSC_LINK` 和 `WIN_CSC_KEY_PASSWORD`，流水线会自动切换为代码签名构建并执行签名校验；未配置时自动构建未签名安装包，仍完整支持 SHA512 校验与自动更新。
+
+### 本地手动打包
+
 ```bash
 npm run desktop                 # 开发模式启动桌面端
 npm run desktop:dir             # 只生成免安装目录（release/win-unpacked）
 npm run desktop:pack:unsigned   # 生成未签名的 NSIS 安装包
+npm run release:verify          # 校验 release/ 中的 .exe、.blockmap、latest.yml 并生成 .sha256
 ```
 
 > `npm run desktop:pack`（已签名包）需要配置商业代码签名证书：证书在 Windows 证书存储区或 USB 令牌上时先设置 `$env:WIN_CERT_SUBJECT`；提供可导出证书文件时设置 `$env:WIN_CSC_LINK` 与 `$env:WIN_CSC_KEY_PASSWORD`。没有证书会直接失败，本机测试请用 `:unsigned` 版本。

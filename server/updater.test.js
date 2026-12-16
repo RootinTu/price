@@ -1,0 +1,170 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import {
+  compareVersions,
+  createWebUpdaterController,
+  formatReleaseNotes,
+  formatUpdaterError,
+  handleUpdaterApi,
+  setUpdaterController,
+} from './updater.js'
+import { prepareReleaseAssets } from '../scripts/prepare-release-assets.mjs'
+
+function createMockRes() {
+  return {
+    statusCode: 0,
+    headers: {},
+    body: '',
+    writeHead(status, headers) {
+      this.statusCode = status
+      this.headers = headers || {}
+    },
+    end(chunk) {
+      this.body = chunk ? String(chunk) : ''
+    },
+    json() {
+      return JSON.parse(this.body || '{}')
+    },
+  }
+}
+
+test('compareVersions handles v-prefix and semantic ordering', () => {
+  assert.equal(compareVersions('v1.5.4', '1.5.3'), 1)
+  assert.equal(compareVersions('1.5.3', '1.5.3'), 0)
+  assert.equal(compareVersions('1.5.3', '1.6.0'), -1)
+  assert.equal(compareVersions('2.0.0', '1.99.99'), 1)
+  assert.equal(compareVersions('1.10.0', '1.2.9'), 1)
+})
+
+test('formatReleaseNotes strips HTML tags, formats arrays, and bounds length', () => {
+  assert.equal(formatReleaseNotes('<p>第一行</p><ul><li>条目一</li><li>条目二</li></ul>'), '第一行\n- 条目一\n- 条目二')
+  assert.equal(
+    formatReleaseNotes([{ version: '1.5.4', note: '新增自动更新' }]),
+    'v1.5.4\n新增自动更新',
+  )
+  assert.equal(formatReleaseNotes('a'.repeat(2000)).length, 1601)
+})
+
+test('formatUpdaterError returns user-friendly Chinese messages', () => {
+  assert.match(formatUpdaterError(new Error('ERR_NAME_NOT_RESOLVED')), /无法连接 GitHub/)
+  assert.match(formatUpdaterError(new Error('Cannot find latest.yml')), /latest\.yml/)
+  assert.match(formatUpdaterError(new Error('ERR_UPDATER_INVALID_SIGNATURE')), /签名校验未通过/)
+  assert.match(formatUpdaterError(new Error('sha512 checksum mismatch')), /完整性校验失败/)
+})
+
+test('createWebUpdaterController detects new release and up-to-date state', async () => {
+  const controller = createWebUpdaterController({
+    currentVersion: '1.5.3',
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        tag_name: 'v1.5.3',
+        name: 'v1.5.3',
+        published_at: '2026-12-16T02:42:38Z',
+        html_url: 'https://github.com/RootinTu/price/releases/tag/v1.5.3',
+      }),
+    }),
+  })
+
+  const latest = await controller.checkForUpdates()
+  assert.equal(latest.status, 'not-available')
+  assert.equal(latest.latestVersion, '1.5.3')
+  await assert.rejects(() => controller.downloadUpdate(), /非安装包模式/)
+})
+
+test('handleUpdaterApi restricts mutating endpoints to local requests and delegates to active controller', async () => {
+  let checkCalls = 0
+  setUpdaterController({
+    getState: () => ({ status: 'available', currentVersion: '1.5.3', latestVersion: '1.5.4', supported: true }),
+    checkForUpdates: async () => {
+      checkCalls += 1
+      return { status: 'available', currentVersion: '1.5.3', latestVersion: '1.5.4', supported: true }
+    },
+    downloadUpdate: async () => ({ status: 'downloading', latestVersion: '1.5.4' }),
+    installUpdate: async () => ({ ok: true, installing: true }),
+    openReleases: async () => ({ opened: true, url: 'https://github.com/RootinTu/price/releases/tag/v1.5.4' }),
+  })
+
+  try {
+    // 局域网非本机只读 GET 允许，POST 操作被拒绝
+    const remoteGet = createMockRes()
+    assert.equal(await handleUpdaterApi({ method: 'GET' }, remoteGet, '/api/updater/status', { ok: true, local: false }), true)
+    assert.equal(remoteGet.statusCode, 200)
+    assert.equal(remoteGet.json().latestVersion, '1.5.4')
+
+    const remotePost = createMockRes()
+    assert.equal(await handleUpdaterApi({ method: 'POST' }, remotePost, '/api/updater/check', { ok: true, local: false }), true)
+    assert.equal(remotePost.statusCode, 403)
+    assert.equal(checkCalls, 0)
+
+    // 本机 POST 正常委托执行
+    const localCheck = createMockRes()
+    assert.equal(await handleUpdaterApi({ method: 'POST' }, localCheck, '/api/updater/check', { ok: true, local: true }), true)
+    assert.equal(localCheck.statusCode, 200)
+    assert.equal(checkCalls, 1)
+
+    const localInstall = createMockRes()
+    assert.equal(await handleUpdaterApi({ method: 'POST' }, localInstall, '/api/updater/install', { ok: true, local: true }), true)
+    assert.equal(localInstall.statusCode, 200)
+    assert.equal(localInstall.json().installing, true)
+  } finally {
+    setUpdaterController(null)
+  }
+})
+
+test('prepareReleaseAssets validates latest.yml SHA512, blockmap, tag match, and generates sha256 file', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lucky-night-release-'))
+  try {
+    const releaseDir = path.join(tmpDir, 'release')
+    fs.mkdirSync(releaseDir, { recursive: true })
+    fs.writeFileSync(path.join(tmpDir, 'package.json'), JSON.stringify({ version: '1.5.4' }))
+
+    const installerName = 'LuckyNight-Setup-1.5.4.exe'
+    const installerContent = Buffer.from('fake-nsis-installer-binary-payload')
+    const sha512 = crypto.createHash('sha512').update(installerContent).digest('base64')
+    const sha256 = crypto.createHash('sha256').update(installerContent).digest('hex')
+
+    fs.writeFileSync(path.join(releaseDir, installerName), installerContent)
+    fs.writeFileSync(path.join(releaseDir, `${installerName}.blockmap`), Buffer.from('fake-blockmap'))
+    fs.writeFileSync(
+      path.join(releaseDir, 'latest.yml'),
+      `version: 1.5.4\nfiles:\n  - url: ${installerName}\n    sha512: ${sha512}\n    size: ${installerContent.length}\npath: ${installerName}\nsha512: ${sha512}\nreleaseDate: '2026-12-16T08:00:00.000Z'\n`,
+    )
+
+    // 正常校验与生成 .sha256
+    const result = prepareReleaseAssets({ projectRoot: tmpDir, releaseDir, expectedTag: 'v1.5.4' })
+    assert.equal(result.version, '1.5.4')
+    assert.equal(result.tag, 'v1.5.4')
+    assert.equal(result.sha256, sha256)
+    assert.equal(fs.readFileSync(result.sha256Path, 'utf8'), `${sha256}  ${installerName}\n`)
+
+    // 标签不一致必须拦截
+    assert.throws(
+      () => prepareReleaseAssets({ projectRoot: tmpDir, releaseDir, expectedTag: 'v1.5.5' }),
+      /不一致/,
+    )
+
+    // latest.yml sha512 被篡改必须拦截
+    fs.writeFileSync(
+      path.join(releaseDir, 'latest.yml'),
+      `version: 1.5.4\npath: ${installerName}\nsha512: tampered-hash\n`,
+    )
+    assert.throws(
+      () => prepareReleaseAssets({ projectRoot: tmpDir, releaseDir, expectedTag: 'v1.5.4' }),
+      /sha512/,
+    )
+
+    // 缺少 blockmap 必须拦截
+    fs.unlinkSync(path.join(releaseDir, `${installerName}.blockmap`))
+    assert.throws(
+      () => prepareReleaseAssets({ projectRoot: tmpDir, releaseDir, expectedTag: 'v1.5.4' }),
+      /blockmap/,
+    )
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})

@@ -7,6 +7,7 @@ import { toast, toastError } from '../components/Toast'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { BinaryFileError, readTextFile } from '../lib/encoding'
 import { Section } from './ui'
+import { UpdateCard } from './UpdateCard'
 
 export function OverviewSection({ go }: { go: (key: string) => void }) {
   const people = useStore((s) => s.people)
@@ -149,6 +150,7 @@ export function OverviewSection({ go }: { go: (key: string) => void }) {
       </Section>
 
       <SystemCard />
+      <UpdateCard />
     </>
   )
 }

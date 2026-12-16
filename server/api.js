@@ -24,8 +24,13 @@ import {
   setRemoteEnabled,
   verifyToken,
 } from './remote.js'
+import {
+  handleUpdaterApi,
+  notifyUpdaterState,
+  setUpdaterController,
+} from './updater.js'
 
-export { setPresentationFocusHandler, stopPresentations }
+export { notifyUpdaterState, setPresentationFocusHandler, setUpdaterController, stopPresentations }
 
 const JSON_LIMIT = 32 * 1024 * 1024
 const ASSET_LIMIT = 200 * 1024 * 1024
@@ -118,6 +123,11 @@ export async function handleApi(req, res) {
       }
       sendJson(res, 200, buildRemoteInfo(req))
       return true
+    }
+
+    /* ---------------- 自动更新 ---------------- */
+    if (pathname.startsWith('/api/updater/')) {
+      if (await handleUpdaterApi(req, res, pathname, auth)) return true
     }
 
     /* ---------------- 跨设备实时抽奖/控制消息转发 ---------------- */

@@ -105,6 +105,14 @@ export function createLiveTransport<T>(channelName: string, clientId: string): L
         window.dispatchEvent(new CustomEvent('lucky-night:remote-revoked', { detail: {} }))
       }
     })
+    source.addEventListener('updater', (e: MessageEvent) => {
+      try {
+        const detail = JSON.parse(String(e.data || '{}'))
+        window.dispatchEvent(new CustomEvent('lucky-night:updater', { detail }))
+      } catch {
+        /* 忽略坏消息 */
+      }
+    })
   }
 
   return {

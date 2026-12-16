@@ -24,7 +24,7 @@ function run(command, args) {
 run(process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit'])
 run(process.execPath, ['node_modules/vite/bin/vite.js', 'build'])
 
-const builderArgs = ['node_modules/electron-builder/cli.js', '--win', 'nsis', '--config.forceCodeSigning=true']
+const builderArgs = ['node_modules/electron-builder/cli.js', '--win', 'nsis', '--publish', 'never', '--config.forceCodeSigning=true']
 if (certificateSubject) {
   builderArgs.push(`--config.win.signtoolOptions.certificateSubjectName=${certificateSubject}`)
 }

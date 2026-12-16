@@ -1,7 +1,8 @@
-import { app, BrowserWindow, Menu, shell } from 'electron'
+import { app, BrowserWindow, dialog, Menu, shell } from 'electron'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createDisplayWindows } from './display-windows.js'
+import { createAppUpdater, detectDesktopUpdateMode } from './updater.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const APP_NAME = '星耀之夜抽奖系统'
@@ -9,7 +10,9 @@ const APP_NAME = '星耀之夜抽奖系统'
 let server = null
 let baseUrl = ''
 let closePresentations = null
+let appUpdater = null
 let quitting = false
+let cleanupPromise = null
 const displayWindows = createDisplayWindows(createWindow, APP_NAME)
 
 app.setName(APP_NAME)
@@ -103,6 +106,24 @@ function installMenu() {
         { role: 'toggleDevTools', label: '开发者工具', accelerator: 'Ctrl+Shift+I', visible: !app.isPackaged },
       ],
     },
+    {
+      label: '帮助',
+      submenu: [
+        {
+          label: '检查更新…',
+          click: () => void appUpdater?.checkFromMenu(),
+        },
+        {
+          label: '打开发布页（GitHub Releases）',
+          click: () => void appUpdater?.openReleases(),
+        },
+        { type: 'separator' },
+        {
+          label: `当前版本 v${app.getVersion()}`,
+          enabled: false,
+        },
+      ],
+    },
   ])
   Menu.setApplicationMenu(menu)
 }
@@ -124,10 +145,39 @@ async function startEmbeddedServer(startServer) {
   throw lastError
 }
 
+async function loadAutoUpdater() {
+  if (detectDesktopUpdateMode({ isPackaged: app.isPackaged }) !== 'desktop') return null
+  const mod = await import('electron-updater')
+  return mod.default?.autoUpdater ?? mod.autoUpdater ?? null
+}
+
+function releaseResourcesBeforeQuit() {
+  quitting = true
+  appUpdater?.dispose()
+  server?.close()
+  server = null
+  if (!closePresentations) return Promise.resolve()
+  if (cleanupPromise) return cleanupPromise
+  // 关闭本应用持有的 PPT；PowerPoint 忙时最多等 8 秒，仍允许退出桌面端或执行更新安装。
+  cleanupPromise = new Promise((resolve) => {
+    const deadline = setTimeout(resolve, 8000)
+    void closePresentations().catch(() => {}).finally(() => {
+      clearTimeout(deadline)
+      resolve()
+    })
+  })
+  return cleanupPromise
+}
+
 async function boot() {
   process.env.LUCKY_NIGHT_DATA_DIR = path.join(app.getPath('userData'), 'data')
   const { startServer } = await import('../server/index.js')
-  const { setPresentationFocusHandler, stopPresentations } = await import('../server/api.js')
+  const {
+    notifyUpdaterState,
+    setPresentationFocusHandler,
+    setUpdaterController,
+    stopPresentations,
+  } = await import('../server/api.js')
   closePresentations = stopPresentations
   setPresentationFocusHandler((target) => {
     if (!quitting) displayWindows.setPresentationTarget(target)
@@ -136,8 +186,21 @@ async function boot() {
   server = started.server
   baseUrl = `http://127.0.0.1:${started.port}`
 
+  const autoUpdater = await loadAutoUpdater()
+  appUpdater = createAppUpdater({
+    app,
+    autoUpdater,
+    dialog,
+    shell,
+    openAdmin: () => displayWindows.openAdmin(),
+    prepareForInstall: releaseResourcesBeforeQuit,
+    onStateChange: notifyUpdaterState,
+  })
+  setUpdaterController(appUpdater)
+
   installMenu()
   displayWindows.openStage()
+  appUpdater.scheduleStartupCheck()
 }
 
 app.on('second-instance', () => {
@@ -152,16 +215,12 @@ app.whenReady().then(() => singleInstance ? boot() : undefined).catch((error) =>
 app.on('window-all-closed', () => app.quit())
 
 app.on('before-quit', (event) => {
-  server?.close()
-  server = null
   if (!quitting && closePresentations) {
     event.preventDefault()
-    quitting = true
-    // 关闭本应用持有的 PPT；PowerPoint 忙时最多等 8 秒，仍允许退出桌面端。
-    const deadline = setTimeout(() => app.quit(), 8000)
-    void closePresentations().finally(() => {
-      clearTimeout(deadline)
-      app.quit()
-    })
+    void releaseResourcesBeforeQuit().finally(() => app.quit())
+    return
   }
+  appUpdater?.dispose()
+  server?.close()
+  server = null
 })
