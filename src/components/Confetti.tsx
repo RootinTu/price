@@ -170,9 +170,16 @@ export function Confetti({
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
-    const dpr = Math.min(2, window.devicePixelRatio || 1)
+    // 限制全屏礼炮最大缓冲宽 1280px（高分屏大幅削减 GPU 纹理上传带宽，杜绝揭晓瞬间拖卡 1080p60 视频）
+    const getScale = () => {
+      const cw = Math.max(1, canvas.clientWidth)
+      const raw = window.devicePixelRatio || 1
+      return Math.max(0.5, Math.min(raw, 1280 / cw, 1.25))
+    }
+    let dpr = getScale()
 
     const resize = () => {
+      dpr = getScale()
       canvas.width = Math.max(1, Math.floor(canvas.clientWidth * dpr))
       canvas.height = Math.max(1, Math.floor(canvas.clientHeight * dpr))
     }
@@ -181,7 +188,7 @@ export function Confetti({
 
     const W = canvas.clientWidth
     const H = canvas.clientHeight
-    const baseCount = Math.round(Math.min(200, Math.max(90, W / 8)))
+    const baseCount = Math.round(Math.min(110, Math.max(60, W / 14)))
     const particles: Particle[] = []
 
     if (tier === 'grand') {
@@ -324,10 +331,12 @@ export function Confetti({
       })
     }
 
-    const start = performance.now()
-    const totalDuration = tier === 'grand' ? 5400 : tier === 'first' ? 4300 : 3600
+    // 延后 1 帧起绘，错开揭晓瞬间的 React 提交与卡片光效首帧，保障背景视频零卡顿
+    let start = 0
+    const totalDuration = tier === 'grand' ? 5000 : tier === 'first' ? 4000 : 3400
 
     const frame = (now: number) => {
+      if (start === 0) start = now
       const elapsed = now - start
       ctx.clearRect(0, 0, canvas.width, canvas.height)
       ctx.save()
@@ -353,17 +362,27 @@ export function Confetti({
         pendingOrAlive++
 
         ctx.save()
-        ctx.globalAlpha = life < 0.3 ? life / 0.3 : 1
+        const alpha = life < 0.3 ? life / 0.3 : 1
+        ctx.globalAlpha = alpha
         ctx.translate(p.x, p.y)
         ctx.rotate(p.rot)
         ctx.fillStyle = p.color
-        if (p.glow) {
-          ctx.shadowColor = p.color
-          ctx.shadowBlur = 10
-        }
         if (p.shape === 'star') {
+          // 用轻量外层低透明星芒替代 ctx.shadowBlur，消除每帧上百次高斯模糊开销
+          if (p.glow) {
+            ctx.globalAlpha = alpha * 0.28
+            drawFourPointStar(ctx, p.size * 1.15)
+            ctx.globalAlpha = alpha
+          }
           drawFourPointStar(ctx, p.size * 0.72)
         } else if (p.shape === 'dot') {
+          if (p.glow) {
+            ctx.globalAlpha = alpha * 0.28
+            ctx.beginPath()
+            ctx.arc(0, 0, p.size * 0.72, 0, Math.PI * 2)
+            ctx.fill()
+            ctx.globalAlpha = alpha
+          }
           ctx.beginPath()
           ctx.arc(0, 0, p.size * 0.42, 0, Math.PI * 2)
           ctx.fill()

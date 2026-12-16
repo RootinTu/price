@@ -32,6 +32,8 @@
 
   --shadow-card: 0 12px 30px #00000033;
   --shadow-gold: 0 0 35px #e9c07130;
+  /* 应用内自定义礼炮指针（炮口朝向左上 4,4 作为点击热点，红金条纹 + 星花在暗/亮底上均清晰可见） */
+  --cursor-popper: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cg stroke='%231b1024' stroke-width='1.5' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M9 9 L27 21 L21 27 Z' fill='%23f6c96a'/%3E%3Cpath d='M13.5 12 L23.5 23.5 L20.8 26.2 L11.5 14.2 Z' fill='%23e8364c' stroke='none'/%3E%3Cpath d='M9 9 L27 21 L21 27 Z' fill='none'/%3E%3Ccircle cx='5' cy='5' r='2.3' fill='%23ffe9a8'/%3E%3Ccircle cx='12' cy='4' r='1.7' fill='%23ff5268'/%3E%3Ccircle cx='4' cy='12' r='1.7' fill='%23ffcf5c'/%3E%3Cpath d='M7.5 4 L9 2 M4 7.5 L2 9' stroke='%23ffe69e' stroke-width='1.6'/%3E%3C/g%3E%3C/svg%3E") 4 4, pointer;
 }
 
 * {
@@ -42,6 +44,48 @@ html,
 body,
 #root {
   height: 100%;
+}
+
+html,
+body {
+  cursor: var(--cursor-popper);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+a,
+label,
+select,
+[role='button'] {
+  cursor: var(--cursor-popper);
+}
+
+input[type='text'],
+input[type='search'],
+input[type='number'],
+input[type='url'],
+input[type='password'],
+input:not([type]),
+textarea,
+[contenteditable='true'] {
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+code,
+pre {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.click-confetti-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 9999;
 }
 
 body {
@@ -60,7 +104,7 @@ select {
 }
 
 button {
-  cursor: pointer;
+  cursor: var(--cursor-popper);
   color: inherit;
   border: 0;
   background: none;
@@ -415,7 +459,7 @@ tbody tr:hover {
   display: inline-flex;
   align-items: center;
   gap: 9px;
-  cursor: pointer;
+  cursor: var(--cursor-popper);
   font-size: 14px;
   color: var(--muted);
   user-select: none;
@@ -569,7 +613,7 @@ tbody tr:hover {
   background: #d6a3481f;
   color: var(--gold);
   font-size: 12.5px;
-  cursor: pointer;
+  cursor: var(--cursor-popper);
   transition: background 0.18s ease;
 }
 

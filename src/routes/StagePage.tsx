@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import { useStore, roundCount, prizeLimit } from '../store/useStore'
 import { useLive } from '../store/live'
@@ -14,10 +14,25 @@ import { sample } from '../lib/random'
 import { EmptySeat, PersonCard } from '../components/PersonCard'
 import { Confetti, type ConfettiTier } from '../components/Confetti'
 import { BUILTIN_EFFECT_VIDEOS, effectivePrizeTier, resolvePrizeEffect } from '../lib/prizeEffect'
+import { computeStageWallLayout, type StageWallLayout } from '../lib/stageLayout'
 import { toast } from '../components/Toast'
 import type { Person } from '../store/types'
 
 const MEDALS = ['✧', '♔', '✦', '◇']
+
+function wallStyleFromLayout(layout: StageWallLayout | null): CSSProperties | undefined {
+  if (!layout) return undefined
+  return {
+    '--avatar-size': `${layout.avatarSize}px`,
+    '--card-width': `${layout.cardWidth}px`,
+    '--wall-gap-x': `${layout.gapX}px`,
+    '--wall-gap-y': `${layout.gapY}px`,
+    '--dept-font-size': `${layout.deptFontSize}px`,
+    '--id-font-size': `${layout.idFontSize}px`,
+    '--dept-margin-top': `${layout.deptMarginTop}px`,
+    maxWidth: `${layout.wallMaxWidth}px`,
+  } as CSSProperties
+}
 
 /**
  * 席位密度分档。阈值与 stage.css 里的 `--avatar-size` 档位是同一套，改一边必须改另一边。
@@ -255,14 +270,53 @@ export default function StagePage() {
     selectPrize(prizes[next].id)
   }, [phase, prizes, selectedPrizeId, selectPrize])
 
+  const [showcaseOpen, setShowcaseOpen] = useState(false)
+  const [showcasePage, setShowcasePage] = useState(0)
+
+  // 每次抽中揭晓后自动展开纯净全屏中奖名单；进入滚动或切回待机时自动收起。
+  useEffect(() => {
+    if (phase === 'done' && snapshot.winners.length > 0) {
+      setShowcasePage(0)
+      setShowcaseOpen(true)
+    } else {
+      setShowcaseOpen(false)
+      setShowcasePage(0)
+    }
+  }, [phase, snapshot.roundId, snapshot.winners.length])
+
+  useEffect(() => {
+    setShowcasePage(0)
+  }, [selectedPrizeId, showcaseOpen])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
       if (target && (target.matches('input,textarea,select') || target.isContentEditable)) return
       if (target?.matches('button')) return
+      if (e.key === 'Escape' && showcaseOpen && phase !== 'rolling') {
+        e.preventDefault()
+        setShowcaseOpen(false)
+        return
+      }
+      if (e.key === 'Enter' && !showcaseOpen && !e.repeat) {
+        const hasStageWinners =
+          (phase === 'done' && snapshot.winners.length > 0)
+          || (phase === 'idle' && (usedCounts[prize.id] ?? 0) >= prizeLimit(prize) && records.some((r) => r.prizeId === prize.id))
+        if (hasStageWinners) {
+          e.preventDefault()
+          setShowcaseOpen(true)
+          return
+        }
+      }
       if (e.code === 'Space') {
         e.preventDefault()
-        if (!e.repeat) handleDraw()
+        if (!e.repeat) {
+          if (showcaseOpen && !canDraw) {
+            setShowcaseOpen(false)
+          } else {
+            void handleDraw()
+          }
+        }
       }
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault()
@@ -272,7 +326,7 @@ export default function StagePage() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [handleDraw, stepPrize, toggleFullscreen])
+  }, [handleDraw, stepPrize, toggleFullscreen, showcaseOpen, canDraw, phase, snapshot.winners.length, usedCounts, prize, records])
 
   /* ---------------- 派生展示值 ---------------- */
   const displayPrize = useMemo(() => {
@@ -356,6 +410,7 @@ export default function StagePage() {
   const [introPlaying, setIntroPlaying] = useState(false)
   const introVideoRef = useRef<HTMLVideoElement>(null)
   const bgVideoRef = useRef<HTMLVideoElement>(null)
+  const showcaseBgVideoRef = useRef<HTMLVideoElement>(null)
 
   useEffect(() => {
     if (phase === 'rolling' && introVideoSrc) {
@@ -380,25 +435,147 @@ export default function StagePage() {
     }
   }, [introPlaying, introVideoSrc, prizeEffect.muted, snapshot.roundId])
 
-  const showBgVideo = !!bgVideoSrc && (phase === 'rolling' || phase === 'done' || reviewingWinners)
-  useEffect(() => {
-    const v = bgVideoRef.current
-    if (!showBgVideo || !v) return
-    v.muted = prizeEffect.muted
-    const p = v.play()
-    if (p) {
-      p.catch(() => {
-        v.muted = true
-        void v.play().catch(() => {})
-      })
-    }
-  }, [showBgVideo, bgVideoSrc, prizeEffect.muted])
-
+  /* ---------------- 抽中后全屏名单 & 特/一等奖全流程全屏动效（独占 100% 视口，无多余按钮） ---------------- */
   const grandRolling = phase === 'rolling' && prizeTier === 'grand'
   const firstRolling = phase === 'rolling' && prizeTier === 'first'
   const grandDone = (phase === 'done' || reviewingWinners) && prizeTier === 'grand'
   const firstDone = (phase === 'done' || reviewingWinners) && prizeTier === 'first'
   const showRevealBurst = phase === 'done' && (prizeTier === 'grand' || prizeTier === 'first')
+  const isTierFullscreenRolling = grandRolling || firstRolling
+
+  const showcasePeople = useMemo(() => {
+    if (reviewingWinners) return prizeWinners
+    return rollingNames
+  }, [reviewingWinners, prizeWinners, rollingNames])
+
+  const showcaseActive =
+    isTierFullscreenRolling
+    || (showcaseOpen && showcasePeople.length > 0 && (phase === 'done' || reviewingWinners))
+
+  const showBgVideo = !!bgVideoSrc && (phase === 'rolling' || phase === 'done' || reviewingWinners)
+  const showArenaBgVideo = showBgVideo && !showcaseActive && !introPlaying
+  const showShowcaseBgVideo = showBgVideo && showcaseActive && !introPlaying
+  useEffect(() => {
+    const activeVideo = showShowcaseBgVideo
+      ? showcaseBgVideoRef.current
+      : showArenaBgVideo
+        ? bgVideoRef.current
+        : null
+    if (!activeVideo) return
+    activeVideo.muted = prizeEffect.muted
+    const p = activeVideo.play()
+    if (p) {
+      p.catch(() => {
+        activeVideo.muted = true
+        void activeVideo.play().catch(() => {})
+      })
+    }
+  }, [showArenaBgVideo, showShowcaseBgVideo, bgVideoSrc, prizeEffect.muted])
+
+  /* ---------------- 席位墙 2D 自适应尺寸（同时适配宽/高、窗口/全屏、任意中奖人数） ---------------- */
+  const wallViewportRef = useRef<HTMLDivElement>(null)
+  const [wallViewport, setWallViewport] = useState<{ width: number; height: number }>({ width: 0, height: 0 })
+
+  useLayoutEffect(() => {
+    const el = wallViewportRef.current
+    if (!el) return
+    const sync = () => {
+      const w = Math.floor(el.clientWidth)
+      const h = Math.floor(el.clientHeight)
+      setWallViewport((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }))
+    }
+    sync()
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', sync)
+      return () => window.removeEventListener('resize', sync)
+    }
+    const observer = new ResizeObserver(sync)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  const isWinnerWall = phase === 'done' || reviewingWinners
+  const wallLayout = useMemo(
+    () =>
+      computeStageWallLayout({
+        count: seats,
+        width: wallViewport.width,
+        height: wallViewport.height,
+        isWinners: isWinnerWall,
+        isGrandDone: grandDone,
+      }),
+    [seats, wallViewport.width, wallViewport.height, isWinnerWall, grandDone],
+  )
+
+  const wallStyle = useMemo(() => wallStyleFromLayout(wallLayout), [wallLayout])
+
+  const showcaseViewportRef = useRef<HTMLDivElement>(null)
+  const [showcaseViewport, setShowcaseViewport] = useState<{ width: number; height: number }>({ width: 0, height: 0 })
+
+  useLayoutEffect(() => {
+    if (!showcaseActive) return
+    const el = showcaseViewportRef.current
+    if (!el) return
+    const sync = () => {
+      const w = Math.floor(el.clientWidth)
+      const h = Math.floor(el.clientHeight)
+      setShowcaseViewport((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }))
+    }
+    sync()
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', sync)
+      return () => window.removeEventListener('resize', sync)
+    }
+    const observer = new ResizeObserver(sync)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [showcaseActive])
+
+  const showcaseLayout = useMemo(
+    () =>
+      showcaseActive
+        ? computeStageWallLayout({
+            count: Math.max(1, showcasePeople.length),
+            width: showcaseViewport.width,
+            height: showcaseViewport.height,
+            isWinners: !isTierFullscreenRolling,
+            isGrandDone: grandDone,
+            mode: 'showcase',
+          })
+        : null,
+    [showcaseActive, showcasePeople.length, showcaseViewport.width, showcaseViewport.height, isTierFullscreenRolling, grandDone],
+  )
+  const totalShowcasePages = isTierFullscreenRolling ? 1 : (showcaseLayout?.pageCount ?? 1)
+  const safeShowcasePage = Math.min(showcasePage, Math.max(0, totalShowcasePages - 1))
+  const visibleShowcasePeople = useMemo(() => {
+    if (isTierFullscreenRolling || !showcaseLayout || showcaseLayout.pageCount <= 1) return showcasePeople
+    const start = safeShowcasePage * showcaseLayout.perPage
+    return showcasePeople.slice(start, start + showcaseLayout.perPage)
+  }, [isTierFullscreenRolling, showcaseLayout, showcasePeople, safeShowcasePage])
+
+  const showcaseWallStyle = useMemo(() => wallStyleFromLayout(showcaseLayout), [showcaseLayout])
+  const showcaseRevealStep = useMemo(() => {
+    if (visibleShowcasePeople.length <= 1) return draw.revealDelay
+    return Math.min(draw.revealDelay, Math.floor(1500 / visibleShowcasePeople.length))
+  }, [draw.revealDelay, visibleShowcasePeople.length])
+  const canOpenShowcase = (phase === 'done' && rollingNames.length > 0) || reviewingWinners
+
+  useEffect(() => {
+    if (!showcaseActive || totalShowcasePages <= 1) return
+    const onPageKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      if (target && (target.matches('input,textarea,select') || target.isContentEditable)) return
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault()
+        setShowcasePage((p) => (p - 1 + totalShowcasePages) % totalShowcasePages)
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault()
+        setShowcasePage((p) => (p + 1) % totalShowcasePages)
+      }
+    }
+    window.addEventListener('keydown', onPageKey)
+    return () => window.removeEventListener('keydown', onPageKey)
+  }, [showcaseActive, totalShowcasePages])
   const arenaClass = [
     'arena',
     grandRolling && 'grand-rolling',
@@ -514,10 +691,10 @@ export default function StagePage() {
             <div className={arenaClass} aria-live={phase === 'done' ? 'polite' : 'off'}>
               <div className="arena-top">
                 <span>{stageStatus}</span>
-                <span>{roundLabel}</span>
+                <span className="arena-round-pill">{roundLabel}</span>
               </div>
 
-              {showBgVideo && bgVideoSrc && (
+              {showArenaBgVideo && bgVideoSrc && (
                 <div className={`effect-video-bg-wrap theme-${prizeEffect.theme}`} aria-hidden="true">
                   <video
                     ref={bgVideoRef}
@@ -532,7 +709,7 @@ export default function StagePage() {
                 </div>
               )}
 
-              {grandRolling && !showBgVideo && (
+              {grandRolling && !showBgVideo && !showcaseActive && (
                 <div className="grand-draw-effects" aria-hidden="true">
                   <span className="grand-beam beam-left" />
                   <span className="grand-beam beam-right" />
@@ -546,7 +723,7 @@ export default function StagePage() {
                 </div>
               )}
 
-              {firstRolling && !showBgVideo && (
+              {firstRolling && !showBgVideo && !showcaseActive && (
                 <div className="first-draw-effects" aria-hidden="true">
                   <span className="first-beam" />
                   <span className="first-halo first-halo-outer" />
@@ -558,7 +735,7 @@ export default function StagePage() {
                 </div>
               )}
 
-              {introPlaying && introVideoSrc && (
+              {introPlaying && introVideoSrc && !showcaseActive && (
                 <div
                   className={`effect-video-intro-wrap theme-${prizeEffect.theme}`}
                   onClick={() => setIntroPlaying(false)}
@@ -583,7 +760,7 @@ export default function StagePage() {
                 </div>
               )}
 
-              {!introPlaying && grandRolling && !introVideoSrc && !prizeEffect.videoEnabled && (
+              {!introPlaying && grandRolling && !introVideoSrc && !prizeEffect.videoEnabled && !showcaseActive && (
                 <div className="grand-intro" aria-hidden="true">
                   <div className="grand-comet-field">
                     {Array.from({ length: 12 }, (_, i) => <i key={i} />)}
@@ -596,7 +773,7 @@ export default function StagePage() {
                 </div>
               )}
 
-              {!introPlaying && firstRolling && !introVideoSrc && !prizeEffect.videoEnabled && (
+              {!introPlaying && firstRolling && !introVideoSrc && !prizeEffect.videoEnabled && !showcaseActive && (
                 <div className="first-intro" aria-hidden="true">
                   <div className="first-ray-field">
                     {Array.from({ length: 6 }, (_, i) => <i key={i} />)}
@@ -609,7 +786,7 @@ export default function StagePage() {
                 </div>
               )}
 
-              {showRevealBurst && (
+              {showRevealBurst && !showcaseActive && (
                 <div
                   key={`reveal-${confetti.key}-${prizeTier}`}
                   className={`reveal-effects ${grandDone ? 'reveal-grand' : 'reveal-first'}`}
@@ -635,29 +812,42 @@ export default function StagePage() {
                   </small>
                 </div>
 
-                <div className={wallClass} data-density={densityOf(seats)} data-count={seats}>
-                  {phase === 'idle' && !reviewingWinners
-                    ? Array.from({ length: seats }, (_, i) => (
-                        <EmptySeat key={`seat-${i}`} delay={i * 70} />
-                      ))
-                    : (reviewingWinners ? prizeWinners : rollingNames).map((person, i) => (
-                        /*
-                          滚动/揭晓态用下标做 key 避免节点频繁卸载闪烁；
-                          切回已抽完奖项回看时带 prizeId 与 person.id，立即展示不重播入场延迟。
-                        */
-                        <PersonCard
-                          key={reviewingWinners ? `${displayPrize.id}-${person.id}-${i}` : i}
-                          person={person}
-                          delay={phase === 'done' ? i * draw.revealDelay : 0}
-                          animate={phase === 'done'}
-                        />
-                      ))}
+                <div
+                  className="name-wall-viewport"
+                  ref={wallViewportRef}
+                  onClick={canOpenShowcase ? () => setShowcaseOpen(true) : undefined}
+                >
+                  <div
+                    className={wallClass}
+                    style={wallStyle}
+                    data-density={densityOf(seats)}
+                    data-count={seats}
+                    data-adaptive={wallLayout ? 'true' : undefined}
+                    data-hide-id={wallLayout?.hideId ? 'true' : undefined}
+                    data-scrollable={wallLayout?.scrollable ? 'true' : undefined}
+                  >
+                    {phase === 'idle' && !reviewingWinners
+                      ? Array.from({ length: seats }, (_, i) => (
+                          <EmptySeat key={`seat-${i}`} delay={i * 70} />
+                        ))
+                      : (reviewingWinners ? prizeWinners : rollingNames).map((person, i) => (
+                          /*
+                            滚动/揭晓态用下标做 key 避免节点频繁卸载闪烁；
+                            切回已抽完奖项回看时带 prizeId 与 person.id，立即展示不重播入场延迟。
+                          */
+                          <PersonCard
+                            key={reviewingWinners ? `${displayPrize.id}-${person.id}-${i}` : i}
+                            person={person}
+                            delay={phase === 'done' ? i * draw.revealDelay : 0}
+                            animate={phase === 'done'}
+                          />
+                        ))}
+                  </div>
                 </div>
 
                 <p className="draw-hint">{drawHint}</p>
               </div>
 
-              <Confetti fireKey={confetti.key} enabled={draw.confetti} tier={confetti.tier} />
               <div className="arena-bottom">
                 <span>{copy.arenaBottom}</span>
               </div>
@@ -736,6 +926,177 @@ export default function StagePage() {
           </footer>
         </main>
       </div>
+
+      {showcaseActive && (
+        <div
+          className={[
+            'winner-showcase',
+            (grandDone || grandRolling) && 'is-grand',
+            (firstDone || firstRolling) && 'is-first',
+            isTierFullscreenRolling && 'is-rolling',
+            showShowcaseBgVideo && 'has-effect-video',
+          ].filter(Boolean).join(' ')}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${displayPrize.name}${isTierFullscreenRolling ? '抽奖中' : '中奖名单'}`}
+          onClick={(e) => {
+            if (!isTierFullscreenRolling && e.target === e.currentTarget) setShowcaseOpen(false)
+          }}
+        >
+          {showShowcaseBgVideo && bgVideoSrc && (
+            <div className={`effect-video-bg-wrap theme-${prizeEffect.theme}`} aria-hidden="true">
+              <video
+                ref={showcaseBgVideoRef}
+                className="effect-video-bg"
+                src={bgVideoSrc}
+                autoPlay
+                loop
+                playsInline
+                muted={prizeEffect.muted}
+              />
+              <span className="effect-video-scrim" />
+            </div>
+          )}
+
+          {grandRolling && !showBgVideo && !introPlaying && (
+            <div className="grand-draw-effects" aria-hidden="true">
+              <span className="grand-beam beam-left" />
+              <span className="grand-beam beam-right" />
+              <span className="grand-halo grand-halo-outer" />
+              <span className="grand-halo grand-halo-inner" />
+              <span className="grand-halo grand-halo-core" />
+              <span className="grand-sweep" />
+              <div className="tier-sparks">
+                {Array.from({ length: 12 }, (_, i) => <i key={i} />)}
+              </div>
+            </div>
+          )}
+
+          {firstRolling && !showBgVideo && !introPlaying && (
+            <div className="first-draw-effects" aria-hidden="true">
+              <span className="first-beam" />
+              <span className="first-halo first-halo-outer" />
+              <span className="first-halo first-halo-inner" />
+              <span className="first-sweep" />
+              <div className="tier-sparks">
+                {Array.from({ length: 8 }, (_, i) => <i key={i} />)}
+              </div>
+            </div>
+          )}
+
+          {introPlaying && introVideoSrc && (
+            <div
+              className={`effect-video-intro-wrap theme-${prizeEffect.theme}`}
+              onClick={() => setIntroPlaying(false)}
+              title="点击可立即跳过片头"
+            >
+              <video
+                ref={introVideoRef}
+                className="effect-video-intro"
+                src={introVideoSrc}
+                autoPlay
+                playsInline
+                muted={prizeEffect.muted}
+                onEnded={() => setIntroPlaying(false)}
+                onError={() => setIntroPlaying(false)}
+              />
+              {prizeEffect.introMode === 'builtin' && (
+                <div className="effect-video-intro-label" aria-hidden="true">
+                  <strong>{displayPrize.name}</strong>
+                  <small>{prizeEffect.theme === 'crimson' ? '鸿运当头 · 终极幸运降临' : '荣耀时刻即将揭晓'}</small>
+                </div>
+              )}
+            </div>
+          )}
+
+          {!introPlaying && grandRolling && !introVideoSrc && !prizeEffect.videoEnabled && (
+            <div className="grand-intro" aria-hidden="true">
+              <div className="grand-comet-field">
+                {Array.from({ length: 12 }, (_, i) => <i key={i} />)}
+              </div>
+              <div className="grand-gate"><span>✦</span></div>
+              <div className="grand-intro-label">
+                <strong>{displayPrize.name}</strong>
+                <small>鸿运当头 · 终极幸运降临</small>
+              </div>
+            </div>
+          )}
+
+          {!introPlaying && firstRolling && !introVideoSrc && !prizeEffect.videoEnabled && (
+            <div className="first-intro" aria-hidden="true">
+              <div className="first-ray-field">
+                {Array.from({ length: 6 }, (_, i) => <i key={i} />)}
+              </div>
+              <div className="first-crest"><span>♛</span></div>
+              <div className="first-intro-label">
+                <strong>{displayPrize.name}</strong>
+                <small>荣耀时刻即将揭晓</small>
+              </div>
+            </div>
+          )}
+
+          {showRevealBurst && (
+            <div
+              key={`showcase-reveal-${confetti.key}-${prizeTier}`}
+              className={`reveal-effects ${grandDone ? 'reveal-grand' : 'reveal-first'}${showShowcaseBgVideo ? ' reveal-lite' : ''}`}
+              aria-hidden="true"
+            >
+              <span className="reveal-flash" />
+              <span className="reveal-ring ring-1" />
+              {!showShowcaseBgVideo && <span className="reveal-ring ring-2" />}
+              {grandDone && !showShowcaseBgVideo && <span className="reveal-ring ring-3" />}
+              {grandDone && !showShowcaseBgVideo && <span className="reveal-crown-orbit" />}
+            </div>
+          )}
+
+          <header className="winner-showcase-head">
+            <h2>
+              {displayPrize.name}
+              {displayPrize.gift && <small>{displayPrize.gift}</small>}
+              <span className="winner-showcase-sub">
+                {isTierFullscreenRolling
+                  ? draw.autoStopSeconds > 0
+                    ? `幸运流转中 · ${autoStopLeft || 1} 秒后揭晓`
+                    : '幸运正在流转'
+                  : `共 ${showcasePeople.length} 人${totalShowcasePages > 1 ? ` · 第 ${safeShowcasePage + 1} / ${totalShowcasePages} 页` : ''}`}
+              </span>
+            </h2>
+          </header>
+
+          <div
+            className="winner-showcase-viewport"
+            ref={showcaseViewportRef}
+            onClick={(e) => {
+              if (!isTierFullscreenRolling && e.target === e.currentTarget) setShowcaseOpen(false)
+            }}
+          >
+            <div
+              className={`name-wall winner-showcase-wall ${isTierFullscreenRolling ? 'rolling' : 'winners'}`}
+              style={showcaseWallStyle}
+              data-density={densityOf(visibleShowcasePeople.length)}
+              data-count={visibleShowcasePeople.length}
+              data-adaptive={showcaseLayout ? 'true' : undefined}
+              data-hide-id={showcaseLayout?.hideId ? 'true' : undefined}
+              data-scrollable={showcaseLayout?.scrollable ? 'true' : undefined}
+            >
+              {visibleShowcasePeople.map((person, i) => (
+                <PersonCard
+                  key={
+                    isTierFullscreenRolling || (phase === 'done' && safeShowcasePage === 0)
+                      ? i
+                      : `sc-${displayPrize.id}-${snapshot.roundId}-p${safeShowcasePage}-${person.id}-${i}`
+                  }
+                  person={person}
+                  delay={!isTierFullscreenRolling && phase === 'done' && safeShowcasePage === 0 ? i * showcaseRevealStep : 0}
+                  animate={!isTierFullscreenRolling && phase === 'done' && safeShowcasePage === 0}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <Confetti fireKey={confetti.key} enabled={draw.confetti} tier={confetti.tier} />
 
       {needGesture && (
         <div className="audio-gate">

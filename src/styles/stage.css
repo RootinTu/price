@@ -460,13 +460,15 @@
   right: 24px;
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 12px;
   font-size: 12px;
   color: #aca0b7;
   letter-spacing: 2px;
   z-index: 3;
 }
 
-.arena-top span:last-child {
+.arena-top .arena-round-pill {
   color: #796e88;
 }
 
@@ -533,22 +535,46 @@
   margin-left: 10px;
 }
 
+.name-wall-viewport {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+}
+
 .name-wall {
   display: flex;
   justify-content: center;
   align-items: flex-start;
   align-content: center;
-  gap: clamp(10px, 1.5vw, 22px);
+  gap: var(--wall-gap-y, clamp(10px, 1.5vw, 22px)) var(--wall-gap-x, clamp(10px, 1.5vw, 22px));
   flex-wrap: wrap;
-  /* 取满父容器宽度 —— 外层 .center-stage 已留 22px 内边距，
-     再叠一层 92% 限宽只会少放一张卡，把 9 个席位挤成「8 + 1」这种尴尬的折行 */
+  /* 取满父容器宽度 —— 外层 .center-stage 已留内边距，
+     自适应模式下由 JS 精确设置 max-width 以消除孤儿尾行并居中末行 */
+  width: 100%;
   max-width: 100%;
+  max-height: 100%;
   margin: 0 auto;
-  min-height: 140px;
   overflow: auto;
-  padding: 4px;
+  padding: 6px;
   /* 席位多到超出一屏时允许滚动，但演出画面上不显示滚动条 */
   scrollbar-width: none;
+}
+
+.name-wall[data-adaptive='true']:not([data-scrollable='true']) {
+  overflow: visible;
+}
+
+.name-wall[data-scrollable='true'] {
+  align-content: flex-start;
+  overflow-y: auto;
+  height: 100%;
+  padding-top: 10px;
+  padding-bottom: 12px;
 }
 
 .name-wall::-webkit-scrollbar {
@@ -556,7 +582,7 @@
 }
 
 .person {
-  width: calc(var(--avatar-size) + 26px);
+  width: var(--card-width, calc(var(--avatar-size) + 26px));
   text-align: center;
   animation: appear 0.5s both;
   flex: none;
@@ -616,8 +642,8 @@
 
 .person-dept {
   display: block;
-  margin-top: 10px;
-  font-size: calc(var(--avatar-size) * 0.135);
+  margin-top: var(--dept-margin-top, 10px);
+  font-size: var(--dept-font-size, max(11px, calc(var(--avatar-size) * 0.135)));
   color: #d7cbe2;
   font-weight: 500;
   white-space: nowrap;
@@ -628,12 +654,16 @@
 .person-id {
   display: block;
   margin-top: 2px;
-  font-size: calc(var(--avatar-size) * 0.115);
+  font-size: var(--id-font-size, max(10px, calc(var(--avatar-size) * 0.115)));
   color: #998da7;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.name-wall[data-hide-id='true'] .person-id {
+  display: none;
 }
 
 /*
@@ -782,17 +812,17 @@
   --avatar-size: clamp(52px, 3.6vw, 70px);
 }
 
-/* 席位多时收紧纵向节奏，否则行数会把底部的「开始抽奖」挤出屏幕 */
-.name-wall[data-density='xs'],
-.name-wall[data-density='xxs'] {
+/* 席位多时收紧纵向节奏（仅在 JS 尚未完成首帧测量时的 CSS 兜底态生效） */
+.name-wall:not([data-adaptive='true'])[data-density='xs'],
+.name-wall:not([data-adaptive='true'])[data-density='xxs'] {
   gap: clamp(8px, 1vw, 16px);
 }
-.name-wall[data-density='xs'] .person-dept,
-.name-wall[data-density='xxs'] .person-dept {
+.name-wall:not([data-adaptive='true'])[data-density='xs'] .person-dept,
+.name-wall:not([data-adaptive='true'])[data-density='xxs'] .person-dept {
   margin-top: 7px;
 }
-.name-wall[data-density='xs'] .person-id,
-.name-wall[data-density='xxs'] .person-id {
+.name-wall:not([data-adaptive='true'])[data-density='xs'] .person-id,
+.name-wall:not([data-adaptive='true'])[data-density='xxs'] .person-id {
   margin-top: 1px;
 }
 
@@ -929,12 +959,178 @@ kbd {
 /* ------------------------------------------------------------------ */
 
 .confetti-canvas {
-  position: absolute;
+  position: fixed;
   inset: 0;
   width: 100%;
   height: 100%;
   pointer-events: none;
-  z-index: 4;
+  z-index: 70;
+}
+
+/* ------------------------------------------------------------------ */
+/* 抽中后全屏中奖名单幕布                                              */
+/* ------------------------------------------------------------------ */
+
+.winner-showcase {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  padding: clamp(18px, 2.4vh, 30px) clamp(20px, 2.8vw, 44px) clamp(16px, 2vh, 26px);
+  /* 全屏覆盖层禁止使用 backdrop-filter，否则会对底层视频逐帧做全屏高斯模糊导致严重掉帧 */
+  background:
+    radial-gradient(ellipse 74% 66% at 50% 48%, #3c2650, #0e0918 74%),
+    #0b0814;
+  overflow: hidden;
+  contain: layout style paint;
+  animation: showcase-in 0.24s ease-out both;
+}
+
+.winner-showcase.is-grand {
+  background:
+    radial-gradient(ellipse 76% 68% at 50% 48%, #5b1423, #13070e 74%),
+    #10060c;
+}
+
+.winner-showcase.is-first {
+  background:
+    radial-gradient(ellipse 76% 68% at 50% 48%, #4b3719, #110c18 74%),
+    #0d0914;
+}
+
+.winner-showcase.has-effect-video {
+  background: #08050f;
+}
+
+.winner-showcase .effect-video-bg-wrap {
+  z-index: 0;
+}
+
+.winner-showcase .grand-draw-effects,
+.winner-showcase .first-draw-effects,
+.winner-showcase .reveal-effects {
+  z-index: 1;
+}
+
+.winner-showcase .effect-video-intro-wrap,
+.winner-showcase .grand-intro,
+.winner-showcase .first-intro {
+  z-index: 8;
+}
+
+.winner-showcase-head,
+.winner-showcase-viewport {
+  position: relative;
+  z-index: 2;
+}
+
+.winner-showcase-head {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  padding-bottom: clamp(8px, 1.2vh, 14px);
+}
+
+.winner-showcase-head h2 {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin: 0;
+  font-size: clamp(24px, 2.4vw, 38px);
+  font-weight: 700;
+  letter-spacing: 5px;
+  color: #ffe4ab;
+  text-shadow: 0 0 26px #e3ae5b48;
+}
+
+.winner-showcase.is-grand .winner-showcase-head h2 {
+  color: #ffdfd8;
+  text-shadow: 0 0 28px #ff3b4dc4;
+}
+
+.winner-showcase-head h2 small {
+  font-size: clamp(14px, 1.15vw, 19px);
+  font-weight: 400;
+  letter-spacing: 2px;
+  color: #ddd0e6;
+  text-shadow: none;
+}
+
+.winner-showcase-sub {
+  font-size: clamp(12px, 0.95vw, 15px);
+  font-weight: 400;
+  letter-spacing: 1px;
+  color: #cbb489;
+  text-shadow: none;
+}
+
+.winner-showcase-viewport {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(6px, 1vh, 14px) 0;
+  overflow: visible;
+}
+
+.winner-showcase.is-grand .name-wall.winners .person {
+  position: relative;
+}
+
+.winner-showcase.is-grand .name-wall.winners .person::before {
+  content: '✦';
+  position: absolute;
+  top: calc(-1 * clamp(14px, calc(var(--avatar-size) * 0.14), 26px));
+  left: 50%;
+  transform: translateX(-50%);
+  color: #ff9a8a;
+  font-size: clamp(13px, calc(var(--avatar-size) * 0.11), 22px);
+  text-shadow: 0 0 18px #ff2e46, 0 0 36px #ffcf6b99;
+  animation: crown-float 2.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.winner-showcase .name-wall.winners .person {
+  will-change: transform, opacity;
+}
+
+/* 静态缓存光晕（视频开启时进一步精简阴影层数，杜绝揭晓瞬间重算大模糊纹理拖垮视频帧率） */
+.winner-showcase.is-grand .name-wall.winners .avatar,
+.winner-showcase.is-grand.is-rolling .name-wall.rolling .avatar {
+  border-color: #ff6975;
+  box-shadow: 0 0 0 5px #e61e3434, 0 0 34px #ff334890;
+}
+
+.winner-showcase.is-first .name-wall.winners .avatar,
+.winner-showcase.is-first.is-rolling .name-wall.rolling .avatar {
+  border-color: #ffe7a6;
+  box-shadow: 0 0 0 5px #f3c4622b, 0 0 30px #f3c4627c;
+}
+
+.winner-showcase.has-effect-video .name-wall.winners .avatar,
+.winner-showcase.has-effect-video .name-wall.rolling .avatar {
+  box-shadow: 0 0 0 4px #ffe4a638, 0 0 18px #00000080;
+}
+
+.winner-showcase.has-effect-video.is-grand .name-wall.winners .avatar,
+.winner-showcase.has-effect-video.is-grand .name-wall.rolling .avatar {
+  box-shadow: 0 0 0 5px #ff4d5e48, 0 0 22px #d91c3480;
+}
+
+@keyframes showcase-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1020,18 +1216,18 @@ kbd {
 .presentation-interlude span { color: #d7b87e; letter-spacing: .55em; font-size: clamp(12px, 1vw, 17px); }
 .presentation-interlude h1 { margin-top: 30px; font-size: clamp(42px, 6vw, 108px); font-weight: 500; letter-spacing: .08em; }
 
-/* 揭晓构图按人数变化：少量中奖者占据舞台，多人名单保持规则网格。 */
+/* 揭晓构图按人数变化：少量中奖者占据舞台（未启用 2D 自适应时的 CSS 兜底，启用后尺寸由内联变量精确接管）。 */
 @media (min-width: 721px) {
-  .stage-page .name-wall.winners[data-count='1'] {
+  .stage-page .name-wall.winners:not([data-adaptive='true'])[data-count='1'] {
     --avatar-size: clamp(190px, 18vw, 310px);
     overflow: visible;
   }
-  .stage-page .name-wall.winners[data-count='2'] {
+  .stage-page .name-wall.winners:not([data-adaptive='true'])[data-count='2'] {
     --avatar-size: clamp(150px, 13vw, 230px);
     gap: clamp(48px, 7vw, 110px);
     overflow: visible;
   }
-  .stage-page .name-wall.winners[data-count='3'] {
+  .stage-page .name-wall.winners:not([data-adaptive='true'])[data-count='3'] {
     --avatar-size: clamp(130px, 11vw, 200px);
     gap: clamp(34px, 5vw, 76px);
     overflow: visible;
@@ -1042,8 +1238,8 @@ kbd {
   .stage-page .name-wall.winners[data-count='1'] .person-dept,
   .stage-page .name-wall.winners[data-count='2'] .person-dept,
   .stage-page .name-wall.winners[data-count='3'] .person-dept {
-    margin-top: 16px;
-    font-size: clamp(15px, 1.15vw, 21px);
+    margin-top: var(--dept-margin-top, 16px);
+    font-size: var(--dept-font-size, clamp(15px, 1.15vw, 21px));
     letter-spacing: 2px;
   }
 }
@@ -1124,8 +1320,9 @@ kbd {
   z-index: 6;
   overflow: hidden;
   border-radius: inherit;
+  contain: strict;
   background: #090612;
-  cursor: pointer;
+  cursor: var(--cursor-popper);
   animation: effect-video-fade-in .22s ease-out both;
 }
 .effect-video-intro {
@@ -1133,6 +1330,8 @@ kbd {
   height: 100%;
   object-fit: cover;
   display: block;
+  transform: translateZ(0);
+  will-change: transform;
 }
 .effect-video-intro-label {
   position: absolute;
@@ -1514,20 +1713,19 @@ kbd {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: min(74vw, 860px);
+  width: min(68vw, 760px);
   aspect-ratio: 1;
   border-radius: 50%;
   transform: translate(-50%, -50%) scale(0.08);
   opacity: 0;
-  animation: reveal-ring-expand 1.55s cubic-bezier(.16,.84,.28,1) both;
+  will-change: transform, opacity;
+  animation: reveal-ring-expand 1.35s cubic-bezier(.16,.84,.28,1) both;
 }
 .reveal-grand .reveal-ring {
-  border: 2px solid #ff5768a8;
-  box-shadow: 0 0 46px #e61e3470, inset 0 0 44px #e61e3438;
+  border: 2.5px solid #ff6473c2;
 }
 .reveal-first .reveal-ring {
-  border: 1.5px solid #ffe0998c;
-  box-shadow: 0 0 34px #f5c55f52, inset 0 0 30px #f5c55f24;
+  border: 2px solid #ffe099b8;
 }
 .reveal-ring.ring-1 { animation-delay: 0s; }
 .reveal-ring.ring-2 { animation-delay: .22s; }
@@ -1537,11 +1735,11 @@ kbd {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: clamp(290px, 38vw, 540px);
+  width: clamp(290px, 38vw, 520px);
   aspect-ratio: 1;
   border-radius: 50%;
-  border: 1px dashed #ff687675;
-  box-shadow: 0 0 72px #e61e343a, inset 0 0 60px #e61e3424;
+  border: 1.5px dashed #ff687688;
+  will-change: transform;
   animation: grand-orbit 16s linear infinite;
 }
 .reveal-crown-orbit::before,
@@ -1573,11 +1771,11 @@ kbd {
 .stage-page .arena.grand-done .name-wall.winners .person::before {
   content: '✦';
   position: absolute;
-  top: -26px;
+  top: calc(-1 * clamp(14px, calc(var(--avatar-size) * 0.14), 26px));
   left: 50%;
   transform: translateX(-50%);
   color: #ff9a8a;
-  font-size: 22px;
+  font-size: clamp(13px, calc(var(--avatar-size) * 0.11), 22px);
   text-shadow: 0 0 18px #ff2e46, 0 0 36px #ffcf6b99;
   animation: crown-float 2.2s ease-in-out infinite;
   pointer-events: none;
@@ -1602,6 +1800,11 @@ kbd {
   border-color: #ffe3a1;
   box-shadow: 0 0 0 4px #e7bb6b24, 0 0 36px #e7bb6b78, inset 0 0 20px #ffe3a12c;
   animation: first-avatar 2.0s ease-in-out infinite;
+}
+
+/* 视频开启时关闭逐帧 box-shadow 动画，由 GPU 缓存静态阴影保障 60fps 流畅播放 */
+.stage-page .arena.has-effect-video .name-wall .avatar {
+  animation: none;
 }
 
 @keyframes grand-intro-veil {
@@ -1771,7 +1974,7 @@ kbd {
   }
 
   .person {
-    width: calc(var(--avatar-size) + 16px);
+    width: var(--card-width, calc(var(--avatar-size) + 16px));
   }
 
   /* 窄屏下控制条改成整宽，避免药丸被压变形 */
@@ -1831,7 +2034,7 @@ kbd {
   font-weight: 600;
 }
 
-.stage-page .arena-top span:last-child {
+.stage-page .arena-top .arena-round-pill {
   padding: 5px 10px;
   border: 1px solid #d5b77a40;
   border-radius: 999px;
@@ -1926,6 +2129,7 @@ kbd {
   .stage-page .prize-panel,
   .stage-page .arena,
   .stage-page .center-stage,
+  .stage-page .name-wall-viewport,
   .stage-page .name-wall { min-width: 0; }
   .stage-page .prize-panel { padding: 6px; }
   .stage-page .prize-list { flex: none; }
@@ -1938,7 +2142,8 @@ kbd {
   .stage-inner { min-height: 100dvh; }
   .stage-page .draw-layout { flex: none; }
   .stage-page .arena { min-height: 430px; }
-  .stage-page .name-wall { flex: 1; align-content: flex-start; }
+  .stage-page .name-wall-viewport { flex: none; height: clamp(280px, 50dvh, 460px); }
+  .stage-page .name-wall { align-content: flex-start; }
   .stage-page .stage-header { gap: 8px; }
   .stage-page .stage-header-actions { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
   .stage-page .link-status { display: none; }
@@ -1956,6 +2161,8 @@ kbd {
   .stage-page .draw-button { order: -1; width: 100%; min-height: 48px; padding: 10px 18px; font-size: 15px; }
   .stage-page .shortcut { display: none; }
   .stage-page .stage-footer { padding: 8px 4vw; font-size: 9px; }
+  .winner-showcase { padding: 14px 12px; }
+  .winner-showcase-head h2 { gap: 8px; letter-spacing: 2px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1978,7 +2185,7 @@ kbd {
 @media (min-width: 1700px) {
   .stage-page .draw-layout { grid-template-columns: minmax(0, 1fr); }
   .stage-page .arena { grid-column: 1; grid-row: 1; min-width: 0; }
-  .stage-page .name-wall { max-width: calc(100% - 350px); }
+  .stage-page .name-wall-viewport { max-width: calc(100% - 350px); }
   .stage-page .prize-panel {
     grid-column: 1;
     grid-row: 1;

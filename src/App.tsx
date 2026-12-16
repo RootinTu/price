@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import { startPersistence } from './lib/persist'
 import { reloadToLatest, watchBuild } from './lib/buildCheck'
 import { ToastLayer } from './components/Toast'
+import { ClickConfetti } from './components/ClickConfetti'
 import LandingPage from './routes/LandingPage'
 import StagePage from './routes/StagePage'
 import PresentationPage from './routes/PresentationPage'
@@ -57,6 +58,7 @@ export default function App() {
         </div>
       )}
 
+      <ClickConfetti />
       <ToastLayer />
     </>
   )
