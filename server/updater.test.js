@@ -13,6 +13,7 @@ import {
   setUpdaterController,
 } from './updater.js'
 import { prepareReleaseAssets } from '../scripts/prepare-release-assets.mjs'
+import { buildSite } from '../scripts/build-site.mjs'
 
 function createMockRes() {
   return {
@@ -50,29 +51,39 @@ test('formatReleaseNotes strips HTML tags, formats arrays, and bounds length', (
 })
 
 test('formatUpdaterError returns user-friendly Chinese messages', () => {
-  assert.match(formatUpdaterError(new Error('ERR_NAME_NOT_RESOLVED')), /无法连接 GitHub/)
+  assert.match(formatUpdaterError(new Error('ERR_NAME_NOT_RESOLVED')), /无法连接更新服务器/)
   assert.match(formatUpdaterError(new Error('Cannot find latest.yml')), /latest\.yml/)
   assert.match(formatUpdaterError(new Error('ERR_UPDATER_INVALID_SIGNATURE')), /签名校验未通过/)
   assert.match(formatUpdaterError(new Error('sha512 checksum mismatch')), /完整性校验失败/)
 })
 
-test('createWebUpdaterController detects new release and up-to-date state', async () => {
+test('createWebUpdaterController prefers official release.json and falls back to GitHub Releases', async () => {
+  const calls = []
   const controller = createWebUpdaterController({
-    currentVersion: '1.5.3',
-    fetchImpl: async () => ({
-      ok: true,
-      json: async () => ({
-        tag_name: 'v1.5.3',
-        name: 'v1.5.3',
-        published_at: '2026-12-16T02:42:38Z',
-        html_url: 'https://github.com/RootinTu/price/releases/tag/v1.5.3',
-      }),
-    }),
+    currentVersion: '1.5.4',
+    fetchImpl: async (url) => {
+      calls.push(String(url))
+      if (String(url).includes('price.likeasuka.icu')) {
+        throw new Error('ECONNREFUSED')
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          tag_name: 'v1.5.4',
+          name: 'v1.5.4',
+          published_at: '2026-12-16T02:42:38Z',
+          html_url: 'https://github.com/RootinTu/price/releases/tag/v1.5.4',
+        }),
+      }
+    },
   })
 
   const latest = await controller.checkForUpdates()
+  assert.equal(calls.length, 2)
+  assert.match(calls[0], /price\.likeasuka\.icu\/release\.json/)
+  assert.match(calls[1], /api\.github\.com/)
   assert.equal(latest.status, 'not-available')
-  assert.equal(latest.latestVersion, '1.5.3')
+  assert.equal(latest.latestVersion, '1.5.4')
   await assert.rejects(() => controller.downloadUpdate(), /非安装包模式/)
 })
 
@@ -166,5 +177,33 @@ test('prepareReleaseAssets validates latest.yml SHA512, blockmap, tag match, and
     )
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('buildSite renders static landing page and release.json with escaped metadata and zero leftover tokens', () => {
+  const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'lucky-night-site-'))
+  try {
+    const outDir = path.join(tmpOut, 'site-dist')
+    const { metadata } = buildSite({
+      outDir,
+      version: '1.5.5',
+      name: 'v1.5.5 <官网测试>',
+      notes: '## 亮点\n- 支持 <script> 转义',
+      sha256: 'a'.repeat(64),
+      size: 130_000_000,
+      releaseDate: '2026-12-16T08:00:00.000Z',
+    })
+
+    assert.equal(metadata.version, '1.5.5')
+    assert.equal(metadata.downloadUrl, 'https://price.likeasuka.icu/updates/LuckyNight-Setup-1.5.5.exe')
+    const html = fs.readFileSync(path.join(outDir, 'index.html'), 'utf8')
+    assert.equal(/\{\{[A-Z0-9_]+\}\}/.test(html), false, '模板不应残留未替换占位符')
+    assert.match(html, /LuckyNight-Setup-1\.5\.5\.exe/)
+    assert.match(html, /&lt;script&gt;/)
+    assert.equal(fs.existsSync(path.join(outDir, 'assets', 'site.css')), true)
+    assert.equal(fs.existsSync(path.join(outDir, 'assets', 'site.js')), true)
+    assert.equal(fs.existsSync(path.join(outDir, 'release.json')), true)
+  } finally {
+    fs.rmSync(tmpOut, { recursive: true, force: true })
   }
 })

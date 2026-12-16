@@ -101,7 +101,7 @@ export function UpdateBanner({ onViewDetails }: { onViewDetails: () => void }) {
               className="btn btn-primary btn-sm"
               onClick={() => void openReleases()}
             >
-              前往 Releases 下载
+              前往官网下载
             </button>
           )}
           {info.status === 'downloaded' && (
@@ -173,7 +173,7 @@ export function UpdateCard() {
               className="btn btn-ghost btn-sm"
               onClick={() => void openReleases()}
             >
-              ↗ GitHub Releases
+              ↗ 官网下载页
             </button>
             {info.canCheck && (
               <button
@@ -225,13 +225,13 @@ export function UpdateCard() {
         {info.status === 'idle' && (
           <p className="update-desc">
             {info.supported
-              ? '桌面端已开启自动更新检测（默认仅提示不自动偷跑流量，防止影响现场大屏）。点击右上角「检查更新」可立即核对 GitHub Releases 最新版本。'
-              : '当前运行在非桌面安装包模式，支持在线检查 GitHub Releases 最新版本；如需一键增量更新，请使用 Windows 安装包运行。'}
+              ? '桌面端已对接官网高速更新源（price.likeasuka.icu，默认仅提示不自动偷跑流量，防止影响现场大屏）。点击右上角「检查更新」可立即核对最新版本。'
+              : '当前运行在非桌面安装包模式，支持在线检查官网最新版本；如需一键增量更新，请使用 Windows 安装包运行。'}
           </p>
         )}
 
         {info.status === 'checking' && (
-          <p className="update-desc">正在连接 GitHub Releases 检查最新版本…</p>
+          <p className="update-desc">正在连接官网更新服务器检查最新版本…</p>
         )}
 
         {info.status === 'not-available' && (
@@ -249,7 +249,7 @@ export function UpdateCard() {
             {info.releaseNotes && <pre className="update-notes">{info.releaseNotes}</pre>}
             {!info.supported && (
               <p className="update-desc" style={{ marginTop: 10 }}>
-                当前为非安装包环境，请点击右上角「GitHub Releases」下载最新 Windows 安装包升级。
+                当前为非安装包环境，请点击右上角「官网下载页」下载最新 Windows 安装包升级。
               </p>
             )}
           </div>

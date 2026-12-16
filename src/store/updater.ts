@@ -172,7 +172,7 @@ export const useUpdater = create<UpdaterStore>((set, get) => ({
   },
 
   openReleases: async () => {
-    const fallbackUrl = get().info?.releaseUrl || 'https://github.com/RootinTu/price/releases'
+    const fallbackUrl = get().info?.releaseUrl || 'https://price.likeasuka.icu'
     if (!isApiReady()) {
       window.open(fallbackUrl, '_blank', 'noopener,noreferrer')
       return

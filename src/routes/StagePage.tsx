@@ -142,12 +142,12 @@ export default function StagePage() {
       return () => clearInterval(id)
     }
     if (phase === 'done') {
-      setRollingNames(snapshot.winners)
+      // 揭晓态直接从 snapshot.winners 派生展示名单，不再触发额外一次 setState 重渲染
       return
     }
     // 待机：不预告待抽人员，席位交给「虚位以待」或已抽完奖项的回看名单渲染
     setRollingNames([])
-  }, [phase, pool, snapshot.batch, snapshot.winners, draw.rollInterval, effectiveBatch])
+  }, [phase, pool, snapshot.batch, draw.rollInterval, effectiveBatch])
 
   /* ---------------- 滚动音效 ---------------- */
   const sfxTimer = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -270,23 +270,48 @@ export default function StagePage() {
     selectPrize(prizes[next].id)
   }, [phase, prizes, selectedPrizeId, selectPrize])
 
-  const [showcaseOpen, setShowcaseOpen] = useState(false)
+  /* ---------------- 抽中后全屏名单状态（同步派生，杜绝 rolling -> done 闪断 1 帧卸载视频） ---------------- */
+  const [dismissedRoundId, setDismissedRoundId] = useState<string | null>(null)
+  const [manualShowcaseOpen, setManualShowcaseOpen] = useState(false)
   const [showcasePage, setShowcasePage] = useState(0)
 
-  // 每次抽中揭晓后自动展开纯净全屏中奖名单；进入滚动或切回待机时自动收起。
+  const closeShowcase = useCallback(() => {
+    setManualShowcaseOpen(false)
+    if (phase === 'done' && snapshot.roundId) {
+      setDismissedRoundId(snapshot.roundId)
+    }
+  }, [phase, snapshot.roundId])
+
+  const openShowcase = useCallback(() => {
+    setShowcasePage(0)
+    setDismissedRoundId(null)
+    setManualShowcaseOpen(true)
+  }, [])
+
+  // 切回待机或开始新一轮滚动时重置手动打开态与分页，不影响本轮滚动 -> 揭晓的无缝衔接
   useEffect(() => {
-    if (phase === 'done' && snapshot.winners.length > 0) {
+    if (phase === 'idle') {
+      setManualShowcaseOpen(false)
+      setDismissedRoundId(null)
       setShowcasePage(0)
-      setShowcaseOpen(true)
-    } else {
-      setShowcaseOpen(false)
+    } else if (phase === 'rolling') {
+      setManualShowcaseOpen(false)
+      setShowcasePage(0)
+    } else if (phase === 'done') {
       setShowcasePage(0)
     }
-  }, [phase, snapshot.roundId, snapshot.winners.length])
+  }, [phase, snapshot.roundId])
 
   useEffect(() => {
+    setManualShowcaseOpen(false)
     setShowcasePage(0)
-  }, [selectedPrizeId, showcaseOpen])
+  }, [selectedPrizeId])
+
+  const autoShowcaseForDone =
+    phase === 'done'
+    && snapshot.winners.length > 0
+    && dismissedRoundId !== snapshot.roundId
+  const showcaseOpen = autoShowcaseForDone || manualShowcaseOpen
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -295,7 +320,7 @@ export default function StagePage() {
       if (target?.matches('button')) return
       if (e.key === 'Escape' && showcaseOpen && phase !== 'rolling') {
         e.preventDefault()
-        setShowcaseOpen(false)
+        closeShowcase()
         return
       }
       if (e.key === 'Enter' && !showcaseOpen && !e.repeat) {
@@ -304,7 +329,7 @@ export default function StagePage() {
           || (phase === 'idle' && (usedCounts[prize.id] ?? 0) >= prizeLimit(prize) && records.some((r) => r.prizeId === prize.id))
         if (hasStageWinners) {
           e.preventDefault()
-          setShowcaseOpen(true)
+          openShowcase()
           return
         }
       }
@@ -312,7 +337,7 @@ export default function StagePage() {
         e.preventDefault()
         if (!e.repeat) {
           if (showcaseOpen && !canDraw) {
-            setShowcaseOpen(false)
+            closeShowcase()
           } else {
             void handleDraw()
           }
@@ -326,7 +351,7 @@ export default function StagePage() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [handleDraw, stepPrize, toggleFullscreen, showcaseOpen, canDraw, phase, snapshot.winners.length, usedCounts, prize, records])
+  }, [handleDraw, stepPrize, toggleFullscreen, showcaseOpen, closeShowcase, openShowcase, canDraw, phase, snapshot.winners.length, usedCounts, prize, records])
 
   /* ---------------- 派生展示值 ---------------- */
   const displayPrize = useMemo(() => {
@@ -343,13 +368,15 @@ export default function StagePage() {
   )
   const reviewingWinners = phase === 'idle' && remaining === 0 && prizeWinners.length > 0
 
+  const activeNames = phase === 'done' ? snapshot.winners : rollingNames
+
   /** 名字墙上的席位数：待机回看时展示已中奖人数，否则等于本轮可抽人数 / 揭晓人数 */
   const seats =
     phase === 'idle'
       ? reviewingWinners
         ? prizeWinners.length
         : effectiveBatch
-      : rollingNames.length
+      : activeNames.length
 
   const roundLabel = useMemo(() => {
     if (reviewingWinners) return `已揭晓 ${prizeWinners.length} 人`
@@ -440,13 +467,25 @@ export default function StagePage() {
   const firstRolling = phase === 'rolling' && prizeTier === 'first'
   const grandDone = (phase === 'done' || reviewingWinners) && prizeTier === 'grand'
   const firstDone = (phase === 'done' || reviewingWinners) && prizeTier === 'first'
-  const showRevealBurst = phase === 'done' && (prizeTier === 'grand' || prizeTier === 'first')
   const isTierFullscreenRolling = grandRolling || firstRolling
+
+  // 揭晓光环动效仅持续 1.5s，播完后立即卸载 DOM 释放 GPU 合成层，避免常驻在背景视频上方
+  const [revealBurstActive, setRevealBurstActive] = useState(false)
+  useEffect(() => {
+    if (phase === 'done' && (prizeTier === 'grand' || prizeTier === 'first')) {
+      setRevealBurstActive(true)
+      const timer = setTimeout(() => setRevealBurstActive(false), 1500)
+      return () => clearTimeout(timer)
+    }
+    setRevealBurstActive(false)
+  }, [phase, snapshot.roundId, prizeTier])
+  const showRevealBurst = revealBurstActive && phase === 'done' && (prizeTier === 'grand' || prizeTier === 'first')
 
   const showcasePeople = useMemo(() => {
     if (reviewingWinners) return prizeWinners
+    if (phase === 'done') return snapshot.winners
     return rollingNames
-  }, [reviewingWinners, prizeWinners, rollingNames])
+  }, [reviewingWinners, prizeWinners, phase, snapshot.winners, rollingNames])
 
   const showcaseActive =
     isTierFullscreenRolling
@@ -558,7 +597,7 @@ export default function StagePage() {
     if (visibleShowcasePeople.length <= 1) return draw.revealDelay
     return Math.min(draw.revealDelay, Math.floor(1500 / visibleShowcasePeople.length))
   }, [draw.revealDelay, visibleShowcasePeople.length])
-  const canOpenShowcase = (phase === 'done' && rollingNames.length > 0) || reviewingWinners
+  const canOpenShowcase = (phase === 'done' && activeNames.length > 0) || reviewingWinners
 
   useEffect(() => {
     if (!showcaseActive || totalShowcasePages <= 1) return
@@ -589,7 +628,7 @@ export default function StagePage() {
 
   return (
     <div
-      className={`stage-page phase-${phase}${bgUrl ? ' has-bg' : ''}`}
+      className={`stage-page phase-${phase}${bgUrl ? ' has-bg' : ''}${showcaseActive ? ' showcase-active' : ''}`}
       ref={pageRef}
       style={backgroundStyle(background)}
     >
@@ -815,7 +854,7 @@ export default function StagePage() {
                 <div
                   className="name-wall-viewport"
                   ref={wallViewportRef}
-                  onClick={canOpenShowcase ? () => setShowcaseOpen(true) : undefined}
+                  onClick={canOpenShowcase ? openShowcase : undefined}
                 >
                   <div
                     className={wallClass}
@@ -826,22 +865,24 @@ export default function StagePage() {
                     data-hide-id={wallLayout?.hideId ? 'true' : undefined}
                     data-scrollable={wallLayout?.scrollable ? 'true' : undefined}
                   >
-                    {phase === 'idle' && !reviewingWinners
-                      ? Array.from({ length: seats }, (_, i) => (
-                          <EmptySeat key={`seat-${i}`} delay={i * 70} />
-                        ))
-                      : (reviewingWinners ? prizeWinners : rollingNames).map((person, i) => (
-                          /*
-                            滚动/揭晓态用下标做 key 避免节点频繁卸载闪烁；
-                            切回已抽完奖项回看时带 prizeId 与 person.id，立即展示不重播入场延迟。
-                          */
-                          <PersonCard
-                            key={reviewingWinners ? `${displayPrize.id}-${person.id}-${i}` : i}
-                            person={person}
-                            delay={phase === 'done' ? i * draw.revealDelay : 0}
-                            animate={phase === 'done'}
-                          />
-                        ))}
+                    {showcaseActive
+                      ? null
+                      : phase === 'idle' && !reviewingWinners
+                        ? Array.from({ length: seats }, (_, i) => (
+                            <EmptySeat key={`seat-${i}`} delay={i * 70} />
+                          ))
+                        : (reviewingWinners ? prizeWinners : activeNames).map((person, i) => (
+                            /*
+                              滚动/揭晓态用下标做 key 避免节点频繁卸载闪烁；
+                              切回已抽完奖项回看时带 prizeId 与 person.id，立即展示不重播入场延迟。
+                            */
+                            <PersonCard
+                              key={reviewingWinners ? `${displayPrize.id}-${person.id}-${i}` : i}
+                              person={person}
+                              delay={phase === 'done' ? i * draw.revealDelay : 0}
+                              animate={phase === 'done'}
+                            />
+                          ))}
                   </div>
                 </div>
 
@@ -940,7 +981,7 @@ export default function StagePage() {
           aria-modal="true"
           aria-label={`${displayPrize.name}${isTierFullscreenRolling ? '抽奖中' : '中奖名单'}`}
           onClick={(e) => {
-            if (!isTierFullscreenRolling && e.target === e.currentTarget) setShowcaseOpen(false)
+            if (!isTierFullscreenRolling && e.target === e.currentTarget) closeShowcase()
           }}
         >
           {showShowcaseBgVideo && bgVideoSrc && (
@@ -952,6 +993,7 @@ export default function StagePage() {
                 autoPlay
                 loop
                 playsInline
+                preload="auto"
                 muted={prizeEffect.muted}
               />
               <span className="effect-video-scrim" />
@@ -1067,7 +1109,7 @@ export default function StagePage() {
             className="winner-showcase-viewport"
             ref={showcaseViewportRef}
             onClick={(e) => {
-              if (!isTierFullscreenRolling && e.target === e.currentTarget) setShowcaseOpen(false)
+              if (!isTierFullscreenRolling && e.target === e.currentTarget) closeShowcase()
             }}
           >
             <div
@@ -1096,7 +1138,7 @@ export default function StagePage() {
         </div>
       )}
 
-      <Confetti fireKey={confetti.key} enabled={draw.confetti} tier={confetti.tier} />
+      <Confetti fireKey={confetti.key} enabled={draw.confetti} tier={confetti.tier} videoActive={showBgVideo} />
 
       {needGesture && (
         <div className="audio-gate">

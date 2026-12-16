@@ -16,7 +16,11 @@ const PKG_PATH = path.join(__dirname, '..', 'package.json')
 
 export const REPO_OWNER = 'RootinTu'
 export const REPO_NAME = 'price'
-export const DEFAULT_RELEASES_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases`
+export const OFFICIAL_SITE_URL = 'https://price.likeasuka.icu'
+export const OFFICIAL_UPDATES_URL = `${OFFICIAL_SITE_URL}/updates`
+export const OFFICIAL_RELEASE_JSON_URL = `${OFFICIAL_SITE_URL}/release.json`
+export const GITHUB_RELEASES_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases`
+export const DEFAULT_RELEASES_URL = OFFICIAL_SITE_URL
 const LATEST_RELEASE_API = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`
 
 export function readPackageVersion(pkgPath = PKG_PATH) {
@@ -50,7 +54,7 @@ export function compareVersions(a, b) {
 
 export function buildReleaseTagUrl(version) {
   const clean = normalizeVersion(version)
-  return clean ? `${DEFAULT_RELEASES_URL}/tag/v${clean}` : DEFAULT_RELEASES_URL
+  return clean ? `${OFFICIAL_SITE_URL}/#release-notes` : OFFICIAL_SITE_URL
 }
 
 /** 将 Release Notes（可能为字符串、HTML 或数组）归一化为适合后台展示的纯文本摘要 */
@@ -119,13 +123,13 @@ export function formatUpdaterError(err) {
   const raw = err instanceof Error ? err.message : String(err || '')
   if (!raw) return '检查更新失败，请稍后重试'
   if (/ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ERR_NAME_NOT_RESOLVED|ERR_INTERNET_DISCONNECTED|fetch failed/i.test(raw)) {
-    return '无法连接 GitHub 更新服务器，请检查网络连接，或直接前往 Releases 页面手动下载'
+    return '无法连接更新服务器（price.likeasuka.icu），请检查网络连接，或打开官网下载页手动获取'
   }
   if (/403|rate limit/i.test(raw)) {
-    return 'GitHub 接口请求频率受限，请稍后再试或前往 Releases 页面查看'
+    return '更新接口请求受限，请稍后再试或打开官网下载页手动获取'
   }
   if (/404|Cannot find latest\.yml|latest\.yml/i.test(raw)) {
-    return '暂未找到可用的自动更新清单（latest.yml），请前往 Releases 页面手动下载'
+    return '暂未找到可用的自动更新清单（latest.yml），请打开官网下载页手动下载'
   }
   if (/ERR_UPDATER_INVALID_SIGNATURE|not signed/i.test(raw)) {
     return '安装包签名校验未通过，已自动中止更新'
@@ -136,7 +140,42 @@ export function formatUpdaterError(err) {
   return raw.length > 180 ? `${raw.slice(0, 180)}…` : raw
 }
 
-/** 创建非 Electron（网页/开发态）下的只读 GitHub Releases 检查控制器 */
+/** 从官网 release.json 拉取版本元数据（包含更新日志），失败返回 null */
+export async function fetchOfficialReleaseMeta({
+  fetchImpl = globalThis.fetch,
+  currentVersion = '0.0.0',
+  timeoutMs = 8000,
+} = {}) {
+  if (typeof fetchImpl !== 'function') return null
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetchImpl(`${OFFICIAL_RELEASE_JSON_URL}?t=${Date.now()}`, {
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': `LuckyNight/${normalizeVersion(currentVersion)}`,
+      },
+      signal: controller.signal,
+    })
+    if (!res.ok) return null
+    const data = await res.json()
+    const version = normalizeVersion(data?.version || data?.tag || '')
+    if (!version) return null
+    return {
+      version,
+      releaseName: typeof data.name === 'string' && data.name.trim() ? data.name.trim() : `v${version}`,
+      releaseNotes: formatReleaseNotes(data.notes || data.body),
+      releaseDate: data.releaseDate || data.publishedAt || null,
+      releaseUrl: data.siteUrl || OFFICIAL_SITE_URL,
+    }
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** 创建非 Electron（网页/开发态）下的只读更新检查控制器（优先官网 release.json，失败回退 GitHub Releases） */
 export function createWebUpdaterController({
   currentVersion = readPackageVersion(),
   mode = 'web',
@@ -165,34 +204,46 @@ export function createWebUpdaterController({
       pendingCheck = (async () => {
         update({ status: 'checking', error: null })
         try {
-          const controller = new AbortController()
-          const timer = setTimeout(() => controller.abort(), 12000)
-          let res
-          try {
-            res = await fetchImpl(LATEST_RELEASE_API, {
-              headers: {
-                Accept: 'application/vnd.github+json',
-                'User-Agent': `LuckyNight/${state.currentVersion}`,
-              },
-              signal: controller.signal,
-            })
-          } finally {
-            clearTimeout(timer)
+          let meta = await fetchOfficialReleaseMeta({ fetchImpl, currentVersion: state.currentVersion })
+          if (!meta) {
+            const controller = new AbortController()
+            const timer = setTimeout(() => controller.abort(), 12000)
+            let res
+            try {
+              res = await fetchImpl(LATEST_RELEASE_API, {
+                headers: {
+                  Accept: 'application/vnd.github+json',
+                  'User-Agent': `LuckyNight/${state.currentVersion}`,
+                },
+                signal: controller.signal,
+              })
+            } finally {
+              clearTimeout(timer)
+            }
+            if (!res.ok) {
+              throw new Error(`HTTP ${res.status}`)
+            }
+            const data = await res.json()
+            const latestVersion = normalizeVersion(data.tag_name || data.name || '')
+            meta = {
+              version: latestVersion,
+              releaseName: data.name || (latestVersion ? `v${latestVersion}` : null),
+              releaseNotes: formatReleaseNotes(data.body),
+              releaseDate: data.published_at || null,
+              releaseUrl: data.html_url || GITHUB_RELEASES_URL,
+            }
           }
-          if (!res.ok) {
-            throw new Error(`HTTP ${res.status}`)
-          }
-          const data = await res.json()
-          const latestVersion = normalizeVersion(data.tag_name || data.name || '')
+
+          const latestVersion = meta.version
           const checkedAt = Date.now()
           if (latestVersion && compareVersions(latestVersion, state.currentVersion) > 0) {
             return update({
               status: 'available',
               latestVersion,
-              releaseName: data.name || `v${latestVersion}`,
-              releaseNotes: formatReleaseNotes(data.body),
-              releaseDate: data.published_at || null,
-              releaseUrl: data.html_url || buildReleaseTagUrl(latestVersion),
+              releaseName: meta.releaseName || `v${latestVersion}`,
+              releaseNotes: meta.releaseNotes,
+              releaseDate: meta.releaseDate,
+              releaseUrl: meta.releaseUrl || OFFICIAL_SITE_URL,
               checkedAt,
               error: null,
             })
@@ -200,10 +251,10 @@ export function createWebUpdaterController({
           return update({
             status: 'not-available',
             latestVersion: latestVersion || state.currentVersion,
-            releaseName: data.name || null,
+            releaseName: meta.releaseName || null,
             releaseNotes: null,
-            releaseDate: data.published_at || null,
-            releaseUrl: data.html_url || DEFAULT_RELEASES_URL,
+            releaseDate: meta.releaseDate || null,
+            releaseUrl: meta.releaseUrl || OFFICIAL_SITE_URL,
             checkedAt,
             error: null,
           })
@@ -223,7 +274,7 @@ export function createWebUpdaterController({
       return pendingCheck
     },
     async downloadUpdate() {
-      throw new Error('当前运行在非安装包模式下，请点击「前往 Releases 下载」获取最新安装包')
+      throw new Error('当前运行在非安装包模式下，请点击「官网下载页」获取最新安装包')
     },
     async installUpdate() {
       throw new Error('当前运行在非安装包模式下，请手动运行下载的安装包完成升级')

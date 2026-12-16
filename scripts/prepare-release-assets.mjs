@@ -129,6 +129,7 @@ if (entryFile === fileURLToPath(import.meta.url)) {
       `latest_yml_path=${result.latestYmlPath}`,
       `sha256_path=${result.sha256Path}`,
       `sha256=${result.sha256}`,
+      `size=${result.size}`,
     ]
     fs.appendFileSync(githubOutput, `${lines.join('\n')}\n`, 'utf8')
   }

@@ -7,11 +7,11 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '可选：目标标签（如 v1.5.4，留空默认使用 package.json 版本）'
+        description: '可选：目标标签（如 v1.5.5，留空默认使用 package.json 版本）'
         required: false
         default: ''
       draft:
-        description: '以草稿（Draft）形式创建 Release'
+        description: '以草稿（Draft）形式创建 Release（草稿不会推送到官网）'
         type: boolean
         required: false
         default: false
@@ -32,6 +32,14 @@ jobs:
   release-windows:
     name: Build & Publish Windows Installer
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.assets.outputs.version }}
+      tag: ${{ steps.assets.outputs.tag }}
+      installer_name: ${{ steps.assets.outputs.installer_name }}
+      sha256: ${{ steps.assets.outputs.sha256 }}
+      size: ${{ steps.assets.outputs.size }}
+      draft: ${{ steps.meta.outputs.draft }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
     defaults:
       run:
         shell: pwsh
@@ -124,18 +132,7 @@ jobs:
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
         run: node scripts/prepare-release-assets.mjs --tag "$env:RELEASE_TAG"
 
-      - name: Upload workflow release artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: lucky-night-windows-${{ steps.assets.outputs.tag }}
-          retention-days: 14
-          path: |
-            ${{ steps.assets.outputs.installer_path }}
-            ${{ steps.assets.outputs.blockmap_path }}
-            ${{ steps.assets.outputs.latest_yml_path }}
-            ${{ steps.assets.outputs.sha256_path }}
-
-      - name: Publish GitHub Release
+      - name: Generate release notes & publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.assets.outputs.tag }}
@@ -165,10 +162,11 @@ jobs:
             '',
             '---',
             '',
-            '### 📦 安装包校验与自动更新',
+            '### 📦 安装包校验与高速下载',
+            '- 官方引导与国内高速下载站：https://price.likeasuka.icu',
             ('- 安装包：`{0}`' -f $env:INSTALLER_NAME),
             ('- SHA256：`{0}`' -f $env:SHA256_HASH),
-            '- 已附带 `latest.yml` 与 `.blockmap`，Windows 桌面端支持应用内检查与增量自动更新。'
+            '- 已附带 `latest.yml` 与 `.blockmap`，Windows 桌面端支持直连官网增量自动更新。'
           ) -join "`n"
 
           $body = if ([string]::IsNullOrWhiteSpace($generated)) {
@@ -204,3 +202,121 @@ jobs:
             gh @createArgs
             if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
           }
+
+      - name: Upload workflow release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: lucky-night-windows-${{ steps.assets.outputs.tag }}
+          retention-days: 14
+          path: |
+            ${{ steps.assets.outputs.installer_path }}
+            ${{ steps.assets.outputs.blockmap_path }}
+            ${{ steps.assets.outputs.latest_yml_path }}
+            ${{ steps.assets.outputs.sha256_path }}
+            release/release-notes.md
+
+  deploy-site:
+    name: Deploy Landing Site & Auto-Update Mirror (price.likeasuka.icu)
+    needs: release-windows
+    if: needs.release-windows.outputs.draft != 'true' && needs.release-windows.outputs.prerelease != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download built Windows release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: lucky-night-windows-${{ needs.release-windows.outputs.tag }}
+          path: release
+
+      - name: Build static landing site & release.json
+        env:
+          RELEASE_VERSION: ${{ needs.release-windows.outputs.version }}
+          RELEASE_NAME: ${{ needs.release-windows.outputs.tag }} 正式版
+          SHA256_HASH: ${{ needs.release-windows.outputs.sha256 }}
+          INSTALLER_SIZE: ${{ needs.release-windows.outputs.size }}
+          RELEASE_NOTES_FILE: release/release-notes.md
+        run: node scripts/build-site.mjs
+
+      - name: Sync landing site & update files to server via SSH
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_TARGET_DIR: ${{ secrets.DEPLOY_TARGET_DIR }}
+          INSTALLER_NAME: ${{ needs.release-windows.outputs.installer_name }}
+          RELEASE_VERSION: ${{ needs.release-windows.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DEPLOY_HOST" ] || [ -z "$DEPLOY_USER" ] || [ -z "$DEPLOY_SSH_KEY" ]; then
+            echo "::warning::未配置 DEPLOY_HOST / DEPLOY_USER / DEPLOY_SSH_KEY Secrets，已跳过推送至 /www/wwwroot/price.likeasuka.icu。"
+            exit 0
+          fi
+
+          PORT="${DEPLOY_PORT:-22}"
+          TARGET="${DEPLOY_TARGET_DIR:-/www/wwwroot/price.likeasuka.icu}"
+
+          KEY_FILE="$(mktemp)"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+
+          SSH_OPTS="-i $KEY_FILE -p $PORT -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=20"
+          RSYNC_SSH="ssh $SSH_OPTS"
+
+          # 1. 确保目标目录存在（不动宝塔 .well-known / .user.ini 等文件）
+          ssh $SSH_OPTS "${DEPLOY_USER}@${DEPLOY_HOST}" "mkdir -p '${TARGET}/assets' '${TARGET}/updates'"
+
+          # 2. 先上传安装包、差分清单与 SHA256（大文件就绪前不切换 latest.yml）
+          rsync -avz --partial --progress -e "$RSYNC_SSH" \
+            "release/${INSTALLER_NAME}" \
+            "release/${INSTALLER_NAME}.blockmap" \
+            "release/${INSTALLER_NAME}.sha256" \
+            "${DEPLOY_USER}@${DEPLOY_HOST}:${TARGET}/updates/"
+
+          # 3. 原子替换 latest.yml，避免客户端读到半截文件
+          rsync -avz -e "$RSYNC_SSH" \
+            "release/latest.yml" \
+            "${DEPLOY_USER}@${DEPLOY_HOST}:${TARGET}/updates/.latest.yml.tmp"
+          ssh $SSH_OPTS "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "mv -f '${TARGET}/updates/.latest.yml.tmp' '${TARGET}/updates/latest.yml'"
+
+          # 4. 同步官网静态页面与 release.json（不删除目录外隐藏文件与 updates/）
+          rsync -avz -e "$RSYNC_SSH" \
+            site-dist/index.html \
+            site-dist/release.json \
+            site-dist/favicon.png \
+            site-dist/apple-touch-icon.png \
+            "${DEPLOY_USER}@${DEPLOY_HOST}:${TARGET}/"
+          rsync -avz --delete -e "$RSYNC_SSH" \
+            site-dist/assets/ \
+            "${DEPLOY_USER}@${DEPLOY_HOST}:${TARGET}/assets/"
+
+          # 5. 清理 updates/ 下超过最近 3 个版本的旧安装包，防止占满服务器磁盘
+          ssh $SSH_OPTS "${DEPLOY_USER}@${DEPLOY_HOST}" "bash -s" -- "$TARGET" << 'EOF'
+          set -euo pipefail
+          UPDATES_DIR="$1/updates"
+          cd "$UPDATES_DIR"
+          mapfile -t EXES < <(ls -1t LuckyNight-Setup-*.exe 2>/dev/null || true)
+          if [ "${#EXES[@]}" -gt 3 ]; then
+            for old in "${EXES[@]:3}"; do
+              echo "Removing old release package: $old"
+              rm -f -- "$old" "${old}.blockmap" "${old}.sha256"
+            done
+          fi
+          EOF
+
+          # 6. 线上探活校验
+          echo "Verifying live endpoint https://price.likeasuka.icu/updates/latest.yml ..."
+          if curl -fsSL --max-time 20 "https://price.likeasuka.icu/updates/latest.yml?t=$(date +%s)" | grep -q "version: ${RELEASE_VERSION}"; then
+            echo "✓ 官网自动更新源已生效：v${RELEASE_VERSION}"
+          else
+            echo "::warning::站点文件已上传，但外网 HTTPS 探活未立即匹配 v${RELEASE_VERSION}，请核对域名解析、SSL 或 Nginx 缓存策略。"
+          fi

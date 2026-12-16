@@ -10,6 +10,7 @@ import {
   buildReleaseTagUrl,
   createInitialUpdaterState,
   createWebUpdaterController,
+  fetchOfficialReleaseMeta,
   formatReleaseNotes,
   formatUpdaterError,
   normalizeVersion,
@@ -180,6 +181,20 @@ export function createAppUpdater({
     emit({ status: 'checking', error: null })
   }
 
+  const enrichReleaseNotes = (targetVersion) => {
+    if (!targetVersion || state.releaseNotes || typeof fetchImpl !== 'function') return
+    void fetchOfficialReleaseMeta({ fetchImpl, currentVersion, timeoutMs: 5000 }).then((meta) => {
+      if (!meta || meta.version !== targetVersion) return
+      if (state.latestVersion !== targetVersion) return
+      const patch = {}
+      if (!state.releaseNotes && meta.releaseNotes) patch.releaseNotes = meta.releaseNotes
+      if (meta.releaseName && (!state.releaseName || state.releaseName === `v${targetVersion}`)) {
+        patch.releaseName = meta.releaseName
+      }
+      if (Object.keys(patch).length > 0) emit(patch)
+    })
+  }
+
   const onUpdateAvailable = (info) => {
     const latestVersion = normalizeVersion(info?.version || '')
     emit({
@@ -194,6 +209,7 @@ export function createAppUpdater({
       error: null,
       willInstallOnQuit: false,
     })
+    enrichReleaseNotes(latestVersion)
   }
 
   const onUpdateNotAvailable = (info) => {

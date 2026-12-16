@@ -30,7 +30,7 @@
 
 ### 直接下载安装包（推荐）
 
-1. 打开本仓库的 **Releases 页面**（GitHub 仓库页右上角 **Releases**）。
+1. 打开官方引导与高速下载站：**https://price.likeasuka.icu**（国内直连高速下载，自动同步最新版本与 SHA256），或打开本仓库右上角 **GitHub Releases** 页面。
 2. 下载最新一条里的 `LuckyNight-Setup-<版本号>.exe`。
 3. 双击安装，安装时可以改安装目录，默认创建桌面和开始菜单快捷方式。
 4. 首次运行如果 Windows 弹出 **"已保护你的电脑 / SmartScreen"** 提示：点 **"更多信息" → "仍要运行"**。这是因为安装包没有购买商业代码签名证书，属于正常现象，不是文件损坏。
@@ -44,11 +44,11 @@
 
 ### 自动更新（Windows 桌面端）
 
-- Windows 安装包版（NSIS）内置基于 `electron-updater` 的自动更新能力，自动对接本仓库 GitHub Releases：
+- Windows 安装包版（NSIS）内置基于 `electron-updater` 的自动更新能力，默认直连官网高速更新源 **https://price.likeasuka.icu/updates**（国内免代理秒速检测与下载，GitHub Releases 同步保留归档）：
   - 启动后延迟在后台静默检查一次新版本，**绝不打断全屏抽奖大屏**，也不在后台偷跑下载流量；
-  - 发现新版本后，仅在**管理后台**（顶部提示条、左侧栏版本徽标与「概览 → 软件更新」卡片）及菜单栏 **帮助 → 检查更新…** 中温和提醒；
+  - 发现新版本后，仅在**管理后台**（顶部提示条、左侧栏版本徽标与「概览 → 软件更新」卡片）及菜单栏 **帮助 → 检查更新…** 中温和提醒，并自动拉取官网 `release.json` 展示中文更新日志；
   - 支持基于 `.blockmap` 的增量下载、实时下载进度条、SHA512 完整性校验，以及「立即重启并更新」或「退出应用时自动完成安装」；升级过程完整保留所有名单、奖项与中奖数据；
-  - Microsoft Store（MSIX）版本由商店托管更新；源码/网页服务模式支持只读检测最新版本并跳转 Releases 下载页。
+  - Microsoft Store（MSIX）版本由商店托管更新；源码/网页服务模式支持只读检测最新版本（优先官网 `release.json`，失败回退 GitHub Releases）并跳转官网下载页。
 
 ### 系统要求
 
@@ -351,8 +351,15 @@ node --test server/*.test.js     # 服务端测试
      git push origin main --tags
      ```
 
-  3. 流水线会自动校验 tag 与 `package.json` 版本号一致、执行全部测试、打包 NSIS 安装包、核验 `latest.yml` 中的 SHA512 与 `.blockmap`、生成 `.exe.sha256`，并将全部 4 个产物自动发布到 GitHub Releases（也支持在 GitHub Actions 页面通过 `workflow_dispatch` 手动触发草稿/预发布）。
-  4. 如在仓库 Secrets 中配置了 `WIN_CSC_LINK` 和 `WIN_CSC_KEY_PASSWORD`，流水线会自动切换为代码签名构建并执行签名校验；未配置时自动构建未签名安装包，仍完整支持 SHA512 校验与自动更新。
+  3. 流水线会自动校验 tag 与 `package.json` 版本号一致、执行全部测试、打包 NSIS 安装包、核验 `latest.yml` 中的 SHA512 与 `.blockmap`、生成 `.exe.sha256`，将全部 4 个产物自动发布到 GitHub Releases，并自动构建官网引导站（`site/`）与安装包一起原子推送到服务器 `/www/wwwroot/price.likeasuka.icu`（`updates/` 保留最近 3 个版本自动清理更早旧包）。
+  4. **官网自动推送 Secrets 配置**（GitHub 仓库 `Settings → Secrets and variables → Actions`）：
+     - `DEPLOY_HOST`：服务器 IP 或域名
+     - `DEPLOY_USER`：SSH 登录用户名（如 `root`）
+     - `DEPLOY_SSH_KEY`：SSH 私钥内容（对应公钥写入服务器 `~/.ssh/authorized_keys`）
+     - `DEPLOY_PORT`（可选）：SSH 端口，默认 `22`
+     - `DEPLOY_TARGET_DIR`（可选）：目标目录，默认 `/www/wwwroot/price.likeasuka.icu`
+  5. **引导站独立部署（`.github/workflows/deploy-site.yml`）**：修改 `site/` 或 `scripts/build-site.mjs` 并推送到 `main` 时，自动仅更新官网引导页静态文件（不重复构建安装包，不影响 `/updates/`）。
+  6. 如在仓库 Secrets 中配置了 `WIN_CSC_LINK` 和 `WIN_CSC_KEY_PASSWORD`，流水线会自动切换为代码签名构建并执行签名校验；未配置时自动构建未签名安装包，仍完整支持 SHA512 校验与自动更新。
 
 ### 本地手动打包
 
@@ -361,6 +368,7 @@ npm run desktop                 # 开发模式启动桌面端
 npm run desktop:dir             # 只生成免安装目录（release/win-unpacked）
 npm run desktop:pack:unsigned   # 生成未签名的 NSIS 安装包
 npm run release:verify          # 校验 release/ 中的 .exe、.blockmap、latest.yml 并生成 .sha256
+npm run site:build              # 构建官网引导站静态文件至 site-dist/
 ```
 
 > `npm run desktop:pack`（已签名包）需要配置商业代码签名证书：证书在 Windows 证书存储区或 USB 令牌上时先设置 `$env:WIN_CERT_SUBJECT`；提供可导出证书文件时设置 `$env:WIN_CSC_LINK` 与 `$env:WIN_CSC_KEY_PASSWORD`。没有证书会直接失败，本机测试请用 `:unsigned` 版本。

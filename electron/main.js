@@ -114,7 +114,7 @@ function installMenu() {
           click: () => void appUpdater?.checkFromMenu(),
         },
         {
-          label: '打开发布页（GitHub Releases）',
+          label: '打开官网下载页（price.likeasuka.icu）',
           click: () => void appUpdater?.openReleases(),
         },
         { type: 'separator' },

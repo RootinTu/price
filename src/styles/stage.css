@@ -971,6 +971,14 @@ kbd {
 /* 抽中后全屏中奖名单幕布                                              */
 /* ------------------------------------------------------------------ */
 
+.stage-page.showcase-active .stage-inner,
+.stage-page.showcase-active .stage-bg-image,
+.stage-page.showcase-active .stage-bg-dim,
+.stage-page.showcase-active .stage-scrim {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .winner-showcase {
   position: fixed;
   inset: 0;
@@ -987,6 +995,11 @@ kbd {
   animation: showcase-in 0.24s ease-out both;
 }
 
+.winner-showcase.has-effect-video {
+  background: #08050f;
+  animation: none;
+}
+
 .winner-showcase.is-grand {
   background:
     radial-gradient(ellipse 76% 68% at 50% 48%, #5b1423, #13070e 74%),
@@ -997,10 +1010,6 @@ kbd {
   background:
     radial-gradient(ellipse 76% 68% at 50% 48%, #4b3719, #110c18 74%),
     #0d0914;
-}
-
-.winner-showcase.has-effect-video {
-  background: #08050f;
 }
 
 .winner-showcase .effect-video-bg-wrap {
@@ -1097,8 +1106,13 @@ kbd {
   pointer-events: none;
 }
 
-.winner-showcase .name-wall.winners .person {
+/* 视频开启时不再给每张卡片常驻 will-change，避免动画播完后长期占用多层大纹理压在 1080p60 视频上 */
+.winner-showcase:not(.has-effect-video) .name-wall.winners .person {
   will-change: transform, opacity;
+}
+
+.winner-showcase.has-effect-video.is-grand .name-wall.winners .person::before {
+  animation: none;
 }
 
 /* 静态缓存光晕（视频开启时进一步精简阴影层数，杜绝揭晓瞬间重算大模糊纹理拖垮视频帧率） */

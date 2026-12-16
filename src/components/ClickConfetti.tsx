@@ -17,7 +17,7 @@ type PopParticle = {
 }
 
 const PALETTE = ['#ffe6a8', '#f5c86b', '#ff4d61', '#ff8266', '#fff8e6', '#e3b868', '#ff6b9d']
-const MAX_PARTICLES = 220
+const MAX_PARTICLES = 180
 
 function drawStar(ctx: CanvasRenderingContext2D, r: number) {
   ctx.beginPath()
@@ -32,7 +32,7 @@ function drawStar(ctx: CanvasRenderingContext2D, r: number) {
 
 /**
  * 全局点击礼炮动效：点击应用任意位置即刻在指针炮口处喷射彩带与星花。
- * 零 shadowBlur、限制最大缓冲宽 1280px、无粒子时自动停帧（闲时 0% 占用），不拖累背景视频。
+ * 闲置时完全隐藏画布并释放 GPU 合成层纹理（display: none + 1×1），避免常驻压在 1080p60 视频上方破坏硬件叠加层。
  */
 export function ClickConfetti() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -47,23 +47,41 @@ export function ClickConfetti() {
     const particles: PopParticle[] = []
     let rafId: number | null = null
     let scale = 1
+    let active = false
 
-    const resize = () => {
+    const syncCanvasSize = () => {
       const w = Math.max(1, window.innerWidth)
       const h = Math.max(1, window.innerHeight)
-      // 控制最大渲染宽度 1280px，高分屏下依然清脆且 GPU 带宽占用极低
-      const targetScale = Math.min(window.devicePixelRatio || 1, 1280 / w, 1.25)
+      const targetScale = Math.min(window.devicePixelRatio || 1, 960 / w, 1)
       scale = Math.max(0.5, targetScale)
       canvas.width = Math.max(1, Math.floor(w * scale))
       canvas.height = Math.max(1, Math.floor(h * scale))
     }
-    resize()
-    window.addEventListener('resize', resize)
+
+    const showCanvas = () => {
+      if (active) return
+      active = true
+      canvas.style.display = 'block'
+      syncCanvasSize()
+    }
+
+    const hideCanvas = () => {
+      active = false
+      canvas.style.display = 'none'
+      canvas.width = 1
+      canvas.height = 1
+    }
+
+    hideCanvas()
+
+    const onResize = () => {
+      if (active) syncCanvasSize()
+    }
+    window.addEventListener('resize', onResize)
 
     const tick = (now: number) => {
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
       ctx.clearRect(0, 0, canvas.width, canvas.height)
-      ctx.save()
-      ctx.scale(scale, scale)
 
       let writeIdx = 0
       for (let i = 0; i < particles.length; i++) {
@@ -82,10 +100,10 @@ export function ClickConfetti() {
 
         particles[writeIdx++] = p
 
-        ctx.save()
+        const cos = Math.cos(p.rot) * scale
+        const sin = Math.sin(p.rot) * scale
         ctx.globalAlpha = life < 0.35 ? life / 0.35 : 1
-        ctx.translate(p.x, p.y)
-        ctx.rotate(p.rot)
+        ctx.setTransform(cos, sin, -sin, cos, p.x * scale, p.y * scale)
         ctx.fillStyle = p.color
         if (p.shape === 'star') {
           drawStar(ctx, p.size * 0.78)
@@ -97,16 +115,14 @@ export function ClickConfetti() {
           const flip = Math.max(0.24, Math.abs(Math.cos(p.tilt)))
           ctx.fillRect(-p.size / 2, (-p.size * 0.34) * flip, p.size, p.size * 0.68 * flip)
         }
-        ctx.restore()
       }
       particles.length = writeIdx
-      ctx.restore()
 
       if (particles.length > 0) {
         rafId = requestAnimationFrame(tick)
       } else {
-        ctx.clearRect(0, 0, canvas.width, canvas.height)
         rafId = null
+        hideCanvas()
       }
     }
 
@@ -114,12 +130,10 @@ export function ClickConfetti() {
       if (e.pointerType === 'mouse' && e.button !== 0) return
       const now = performance.now()
       const burst = 22
-      // 控制总粒子上限，连点不掉帧
       if (particles.length + burst > MAX_PARTICLES) {
         particles.splice(0, particles.length + burst - MAX_PARTICLES)
       }
       for (let i = 0; i < burst; i++) {
-        // 炮口朝向左上/上方呈扇形喷发，同时带少量四周星花
         const wide = i < 16
         const angle = wide
           ? -Math.PI * 0.72 + (Math.random() - 0.5) * 1.45
@@ -142,6 +156,7 @@ export function ClickConfetti() {
           ttl: 650 + Math.random() * 380,
         })
       }
+      showCanvas()
       if (rafId === null) {
         rafId = requestAnimationFrame(tick)
       }
@@ -149,11 +164,12 @@ export function ClickConfetti() {
 
     window.addEventListener('pointerdown', onPointerDown, { passive: true })
     return () => {
-      window.removeEventListener('resize', resize)
+      window.removeEventListener('resize', onResize)
       window.removeEventListener('pointerdown', onPointerDown)
       if (rafId !== null) cancelAnimationFrame(rafId)
+      hideCanvas()
     }
   }, [])
 
-  return <canvas ref={canvasRef} className="click-confetti-canvas" aria-hidden="true" />
+  return <canvas ref={canvasRef} className="click-confetti-canvas" style={{ display: 'none' }} aria-hidden="true" />
 }

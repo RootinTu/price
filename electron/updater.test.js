@@ -119,8 +119,37 @@ test('silent startup check swallows network errors without polluting UI state, w
 
   const manual = await updater.checkForUpdates({ silent: false })
   assert.equal(manual.status, 'error')
-  assert.match(manual.error, /无法连接 GitHub/)
+  assert.match(manual.error, /无法连接更新服务器/)
 
+  updater.dispose()
+})
+
+test('generic updater enriches releaseNotes from official release.json when latest.yml omits notes', async () => {
+  const autoUpdater = new FakeAutoUpdater()
+  const updater = createAppUpdater({
+    app: { isPackaged: true, getVersion: () => '1.5.4' },
+    autoUpdater,
+    fetchImpl: async (url) => {
+      assert.match(String(url), /price\.likeasuka\.icu\/release\.json/)
+      return {
+        ok: true,
+        json: async () => ({
+          version: '1.5.5',
+          name: 'v1.5.5 正式版',
+          notes: '## 新特性\n- 国内高速更新',
+          releaseDate: '2026-12-16T10:00:00Z',
+        }),
+      }
+    },
+  })
+
+  autoUpdater.emit('update-available', {
+    version: '1.5.5',
+    releaseDate: '2026-12-16T10:00:00Z',
+  })
+  await new Promise((r) => setImmediate(r))
+  assert.equal(updater.getState().releaseName, 'v1.5.5 正式版')
+  assert.match(updater.getState().releaseNotes, /国内高速更新/)
   updater.dispose()
 })
 
@@ -151,19 +180,24 @@ test('MSIX mode marks auto-update as unsupported and rejects manual download/ins
   await assert.rejects(() => updater.installUpdate(), /Microsoft Store/)
 })
 
-test('unpackaged desktop mode falls back to read-only GitHub Releases check', async () => {
+test('unpackaged desktop mode falls back to read-only check preferring official site', async () => {
   const updater = createAppUpdater({
     app: { isPackaged: false, getVersion: () => '1.5.3' },
-    fetchImpl: async () => ({
-      ok: true,
-      json: async () => ({
-        tag_name: 'v1.5.4',
-        name: 'v1.5.4 - 自动更新与流水线',
-        body: '## 新特性\n- 自动更新',
-        published_at: '2026-12-16T09:00:00Z',
-        html_url: 'https://github.com/RootinTu/price/releases/tag/v1.5.4',
-      }),
-    }),
+    fetchImpl: async (url) => {
+      if (String(url).includes('price.likeasuka.icu')) {
+        return {
+          ok: true,
+          json: async () => ({
+            version: '1.5.5',
+            name: 'v1.5.5 - 官方引导站与直连更新',
+            notes: '## 新特性\n- 官方直连高速更新',
+            releaseDate: '2026-12-16T09:00:00Z',
+            siteUrl: 'https://price.likeasuka.icu',
+          }),
+        }
+      }
+      throw new Error('unexpected fallback')
+    },
   })
   assert.equal(updater.getState().mode, 'unpackaged')
   assert.equal(updater.getState().supported, false)
@@ -171,6 +205,6 @@ test('unpackaged desktop mode falls back to read-only GitHub Releases check', as
 
   const state = await updater.checkForUpdates({ silent: false })
   assert.equal(state.status, 'available')
-  assert.equal(state.latestVersion, '1.5.4')
-  assert.equal(state.releaseUrl, 'https://github.com/RootinTu/price/releases/tag/v1.5.4')
+  assert.equal(state.latestVersion, '1.5.5')
+  assert.equal(state.releaseUrl, 'https://price.likeasuka.icu')
 })
